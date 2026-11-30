@@ -13,6 +13,11 @@ const BRIDGE = 'python/chroma_bridge.py';
 // 纯冗余目录：删了不影响 import，体积却能省下几十 MB（Lib/test 最大）
 const PRUNE_DIRS = new Set(['__pycache__', 'test', 'tests', 'idlelib', 'ensurepip', 'tkinter', 'turtledemo', 'lib2to3']);
 
+// tag 与手动传参都可能带 dsh-mem-v / v 前缀，产物名和清单只认纯版本号
+function cleanVersion(version) {
+  return version.replace(/^dsh-mem-v/, '').replace(/^v/, '');
+}
+
 function parseArgs(argv) {
   const out = {};
   for (let i = 0; i < argv.length; i += 2) {
@@ -132,7 +137,7 @@ function build({ platform, arch, outDir, version, pythonDir }) {
       env: { ...process.env, PYTHONNOUSERSITE: '1', PYTHONPATH: '' },
     });
 
-    const file = `dsh-mem-chroma-runtime-${platform}-${arch}.tar.gz`;
+    const file = `dsh-mem-v${cleanVersion(version)}-${platform}-${arch}.tar.gz`;
     const tarPath = path.join(out, file);
     run('tar', ['-czf', tarPath, '-C', runtimeDir, 'python', 'chroma_bridge.py'], { stdio: 'inherit' });
 
@@ -143,7 +148,7 @@ function build({ platform, arch, outDir, version, pythonDir }) {
       sha256: sha256File(tarPath),
       size: fs.statSync(tarPath).size,
       python: pythonEntry(platform),
-      runtimeVersion: version,
+      runtimeVersion: cleanVersion(version),
     };
     const assetPath = path.join(out, `asset-${platform}-${arch}.json`);
     fs.writeFileSync(assetPath, `${JSON.stringify(asset, null, 2)}\n`);
@@ -172,7 +177,7 @@ function mergeManifests({ dir, baseUrl, version, outFile }) {
   }
   if (Object.keys(assets).length === 0) throw new Error(`no asset-*.json in ${dir}`);
 
-  const manifest = { version: 1, runtimeVersion: version, assets };
+  const manifest = { version: 1, runtimeVersion: cleanVersion(version), assets };
   const target = path.resolve(outFile ?? path.join(dir, 'runtime-manifest.json'));
   fs.writeFileSync(target, `${JSON.stringify(manifest, null, 2)}\n`);
   console.log(`[merge] ${Object.keys(assets).length} assets -> ${target}`);

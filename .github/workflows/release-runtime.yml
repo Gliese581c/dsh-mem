@@ -5,11 +5,11 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: '发布 tag（留空则用触发 tag，例如 runtime-v0.4.0）'
+        description: '发布 tag（留空则用触发 tag，例如 dsh-mem-v0.4.0）'
         required: false
   push:
     tags:
-      - 'runtime-v*'
+      - 'dsh-mem-v*'
 
 permissions:
   contents: write
@@ -40,7 +40,7 @@ jobs:
           tag='${{ inputs.tag }}'
           if [ -z "$tag" ]; then tag="${GITHUB_REF_NAME}"; fi
           if [ -z "$tag" ]; then echo "missing tag: pass the workflow_dispatch tag input" >&2; exit 1; fi
-          version="${tag#runtime-v}"
+          version="${tag#dsh-mem-v}"
           version="${version#v}"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"
@@ -81,7 +81,7 @@ jobs:
           tag='${{ inputs.tag }}'
           if [ -z "$tag" ]; then tag="${GITHUB_REF_NAME}"; fi
           if [ -z "$tag" ]; then echo "missing tag: pass the workflow_dispatch tag input" >&2; exit 1; fi
-          version="${tag#runtime-v}"
+          version="${tag#dsh-mem-v}"
           version="${version#v}"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "version=$version" >> "$GITHUB_OUTPUT"

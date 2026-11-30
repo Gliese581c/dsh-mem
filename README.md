@@ -49,7 +49,7 @@ dsh-mem/
 ├── scripts/
 │   └── build-runtime.mjs         打包各平台自包含 Python + Chroma 运行时，合并 manifest
 ├── .github/workflows/
-│   └── release-runtime.yml       tag runtime-v* → 构建各平台运行时 → 发布 runtime-manifest.json
+│   └── release-runtime.yml       tag dsh-mem-v* → 构建各平台运行时 → 发布 runtime-manifest.json
 ├── assets/icon.svg               图标
 ├── cordis.patch.yml              插件行与配置
 ├── AGENTS.md                     项目规范
@@ -68,7 +68,7 @@ dsh-mem/
 
 插件本体零构建、装上即用：`package.json` 的 `main` 直接指向随包发布的 `dist/plugin.js`，安装过程不跑编译脚本。只有改源码时才需要 `npm run build`。
 
-嵌入式 Python / Chroma 运行时**不在安装时编译**，而是由 CI 按 tag `runtime-v*` 用 `scripts/build-runtime.mjs` 打包成各平台（`win32-x64` / `darwin-arm64` / `linux-x64`）的自包含 `tar.gz`，连同 `runtime-manifest.json` 一起发到 GitHub Releases。插件在 `chromaMode: 'embedded'` 且用户点「启用语义」（或调用 `runtime_prepare`）时才按需拉取：清单 → 下载 → sha256 校验 → 解包到 `$DSH_HOME/dsh-mem/runtime` → 写 `runtime.lock.json`；之后直接复用锁文件，不再联网。`pythonPath` 可直通本机已有的解释器跳过下载。
+嵌入式 Python / Chroma 运行时**不在安装时编译**，而是由 CI 按 tag `dsh-mem-v*` 用 `scripts/build-runtime.mjs` 打包成各平台（`win32-x64` / `darwin-arm64` / `linux-x64`）的自包含 `dsh-mem-v<x.x.x>-<platform>-<arch>.tar.gz`，连同 `runtime-manifest.json` 一起发到 GitHub Releases。插件在 `chromaMode: 'embedded'` 且用户点「启用语义」（或调用 `runtime_prepare`）时才按需拉取：清单 → 下载 → sha256 校验 → 解包到 `$DSH_HOME/dsh-mem/runtime` → 写 `runtime.lock.json`；之后直接复用锁文件，不再联网。`pythonPath` 可直通本机已有的解释器跳过下载。
 
 ## 配置（`cordis.patch.yml`）
 
