@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Memory",
+    "description": "Distills this profile's session logs into a searchable memory index, recalls it at the start of a new session, and shows it in a Memory view.",
+    "detail": "docs/DETAIL.md"
+  }
+}

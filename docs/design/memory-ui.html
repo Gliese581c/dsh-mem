@@ -1,0 +1,393 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>dsh-mem · 记忆 UI</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { background: #E9ECF1; font-family: "Inter", "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; color: #14161A; padding: 40px 48px 56px; display: flex; flex-direction: column; gap: 44px; width: 1536px; }
+  .label { font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: #5B6472; margin-bottom: 9px; }
+  .frame { width: 1440px; height: 900px; background: #F7F8FA; border-radius: 14px; border: 1px solid #DCE0E6; overflow: hidden; display: flex; flex-direction: column; }
+
+  /* 1. shell: where am I */
+  .shell { height: 40px; background: #FFFFFF; border-bottom: 1px solid #E6E8EB; display: flex; align-items: center; padding: 0 14px; gap: 10px; flex: none; }
+  .sess { font-size: 12.5px; font-weight: 600; color: #2C333D; }
+  .ws { font-size: 11px; color: #5B6472; background: #F1F3F6; border-radius: 4px; padding: 1px 6px; }
+  .views { margin-left: 14px; display: flex; gap: 1px; }
+  .views div { font-size: 12px; color: #5B6472; padding: 5px 9px; border-radius: 6px; }
+  .views .on { background: #F1F4FB; color: #2F5BD0; font-weight: 600; }
+
+  /* 2. toolbar: one action line */
+  .toolbar { height: 52px; background: #FFFFFF; border-bottom: 1px solid #E6E8EB; display: flex; align-items: center; padding: 0 18px; gap: 12px; flex: none; }
+  .title { font-size: 15px; font-weight: 650; }
+  .count { font-size: 12px; color: #5B6472; }
+  .sp { flex: 1; }
+  .seg { display: flex; gap: 1px; }
+  .seg div { font-size: 12px; color: #5B6472; padding: 5px 9px; border-radius: 6px; }
+  .seg .on { background: #F1F3F6; color: #14161A; font-weight: 600; }
+  .search { width: 210px; height: 30px; border: 1px solid #E1E4E9; border-radius: 8px; display: flex; align-items: center; padding: 0 9px; gap: 7px; color: #6B7280; font-size: 12px; background: #FFFFFF; }
+  .filter { height: 30px; padding: 0 10px; border: 1px solid #E1E4E9; border-radius: 8px; display: flex; align-items: center; gap: 6px; font-size: 12px; color: #3F4753; background: #FFFFFF; }
+  .filter .pip { width: 6px; height: 6px; border-radius: 999px; background: #2F5BD0; }
+
+  /* body */
+  .body { flex: 1; display: flex; padding: 14px; gap: 14px; min-height: 0; }
+  .rail { width: 176px; flex: none; display: flex; flex-direction: column; gap: 10px; }
+  .nav { display: flex; flex-direction: column; gap: 1px; }
+  .nav .item { height: 32px; display: flex; align-items: center; gap: 9px; padding: 0 9px; border-radius: 7px; font-size: 12.5px; color: #3F4753; }
+  .nav .glyph { width: 13px; height: 13px; border-radius: 3px; border: 1.5px solid #98A1AE; }
+  .nav .on { background: #FFFFFF; border: 1px solid #E6E8EB; color: #14161A; font-weight: 600; }
+  .nav .on .glyph { border-color: #2F5BD0; background: #2F5BD0; }
+  .card { background: #FFFFFF; border: 1px solid #E6E8EB; border-radius: 9px; }
+  .mini { padding: 11px; }
+  .cap { font-size: 12px; color: #5B6472; }
+  .bars { display: flex; align-items: flex-end; gap: 2px; height: 38px; margin-top: 9px; }
+  .bars i { flex: 1; border-radius: 2px; background: #DDE2E8; }
+  .bars .hot { background: #2F5BD0; }
+  .side-note { padding: 11px; display: flex; flex-direction: column; gap: 8px; }
+  .side-note .row { display: flex; gap: 7px; align-items: flex-start; font-size: 12px; line-height: 1.45; color: #3F4753; }
+  .side-note .dot { margin-top: 5px; }
+
+  .main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+  .group { display: flex; align-items: baseline; gap: 7px; padding: 4px 2px 0; }
+  .group .d { font-size: 12.5px; font-weight: 650; color: #14161A; }
+  .group .n { font-size: 12px; color: #6B7280; }
+  .group .line { flex: 1; height: 1px; background: #E6E8EB; margin-left: 6px; }
+  .card-row { background: #FFFFFF; border: 1px solid #E6E8EB; border-radius: 9px; padding: 11px 12px; display: flex; flex-direction: column; gap: 7px; }
+  .card-row.focus { border-color: #C7D5F8; box-shadow: 0 0 0 3px rgba(47,91,208,0.06); }
+  .r1 { display: flex; align-items: baseline; gap: 8px; }
+  .intent { font-size: 14px; font-weight: 600; letter-spacing: 0.005em; }
+  .when { margin-left: auto; font-size: 12px; color: #6B7280; white-space: nowrap; }
+  .meta { display: flex; align-items: center; gap: 8px; font-size: 12px; color: #5B6472; }
+  .dot { width: 7px; height: 7px; border-radius: 999px; flex: none; }
+  .ticks { display: flex; gap: 1px; height: 3px; border-radius: 999px; overflow: hidden; }
+  .ticks i { flex: 1; }
+  .open-link { font-size: 12px; color: #2F5BD0; font-weight: 600; }
+
+  /* drawer */
+  .dim { opacity: 0.45; }
+  .drawer-wrap { position: relative; }
+  .drawer { width: 392px; background: #FFFFFF; border: 1px solid #DCE0E6; border-radius: 10px; box-shadow: 0 8px 28px rgba(20,22,26,0.10); display: flex; flex-direction: column; overflow: hidden; }
+  .dh { padding: 13px 14px 11px; border-bottom: 1px solid #EEF0F3; display: flex; flex-direction: column; gap: 7px; }
+  .drow { display: flex; align-items: center; gap: 7px; font-size: 12px; color: #5B6472; }
+  .badge { display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 7px; border-radius: 5px; font-size: 12px; font-weight: 600; }
+  .badge.bugfix { background: #FDECEC; color: #A62B2B; }
+  .badge.decision { background: #EAF0FE; color: #2F5BD0; }
+  .dh h2 { font-size: 16px; font-weight: 650; line-height: 1.4; }
+  .db { padding: 13px 14px; display: flex; flex-direction: column; gap: 13px; }
+  .para { font-size: 13px; line-height: 1.6; color: #2C333D; }
+  .more { font-size: 12px; color: #2F5BD0; font-weight: 600; }
+  .sec-label { font-size: 11px; color: #6B7280; }
+  .fileline { font-family: "SFMono-Regular", "Consolas", monospace; font-size: 12px; color: #374151; line-height: 1.65; }
+  .fold { display: flex; align-items: center; gap: 6px; font-size: 12px; color: #3F4753; padding: 7px 9px; border: 1px solid #EEF0F3; border-radius: 7px; background: #FCFCFD; }
+  .fold .chev { margin-left: auto; color: #6B7280; }
+  .dfoot { margin-top: auto; padding: 11px 14px; border-top: 1px solid #EEF0F3; display: flex; gap: 7px; }
+  .btn { height: 30px; padding: 0 11px; border-radius: 7px; font-size: 12.5px; display: flex; align-items: center; justify-content: center; }
+  .btn.primary { background: #2F5BD0; color: #FFFFFF; font-weight: 600; }
+  .btn.ghost { border: 1px solid #E1E4E9; color: #3F4753; background: #FFFFFF; }
+
+  /* timeline */
+  .trow { display: flex; gap: 11px; }
+  .trow .t { width: 48px; flex: none; font-size: 12px; color: #6B7280; padding-top: 9px; text-align: right; }
+  .trow .l { width: 1px; background: #E6E8EB; flex: none; position: relative; }
+  .trow .l i { position: absolute; top: 12px; left: -3px; width: 7px; height: 7px; border-radius: 999px; border: 2px solid #FFFFFF; }
+  .tcard { flex: 1; background: #FFFFFF; border: 1px solid #E6E8EB; border-radius: 8px; padding: 8px 11px; display: flex; flex-direction: column; gap: 3px; }
+  .tcard .tt { font-size: 13px; font-weight: 600; }
+  .tcard .tm { font-size: 12px; color: #5B6472; }
+  .tcard.focus { border-color: #C7D5F8; box-shadow: 0 0 0 3px rgba(47,91,208,0.06); }
+
+  /* compact frame: components / states */
+  .frame.comp { height: 560px; }
+  .comp { padding: 16px 22px; display: flex; flex-direction: column; gap: 14px; }
+  .crow { display: flex; align-items: center; gap: 10px; }
+  .ccap { width: 112px; flex: none; font-size: 11px; letter-spacing: 0.07em; text-transform: uppercase; color: #5B6472; }
+  .popover { background: #FFFFFF; border: 1px solid #DCE0E6; border-radius: 10px; box-shadow: 0 8px 24px rgba(20,22,26,0.10); padding: 10px; width: 250px; display: flex; flex-direction: column; gap: 6px; }
+  .pop-label { font-size: 11px; color: #6B7280; }
+  .opt { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: #3F4753; padding: 4px 2px; }
+  .opt .count { margin-left: auto; font-size: 12px; color: #6B7280; }
+  .box { text-align: center; font-size: 12px; color: #6B7280; }
+  .empty { width: 340px; background: #FFFFFF; border: 1px dashed #D5DAE1; border-radius: 10px; padding: 22px; display: flex; flex-direction: column; align-items: center; gap: 7px; }
+  .empty .t { font-size: 13px; font-weight: 600; color: #14161A; }
+  .empty .s { font-size: 12px; color: #6B7280; text-align: center; line-height: 1.55; }
+  .inject { width: 560px; background: #FFFFFF; border: 1px solid #E6E8EB; border-radius: 9px; padding: 10px 12px; font-family: "SFMono-Regular", "Consolas", monospace; font-size: 12px; line-height: 1.7; color: #3F4753; }
+</style>
+</head>
+<body>
+
+<div class="label">A · 会话视图 —— 重点：最近一次会话</div>
+<div class="frame">
+  <div class="shell">
+    <div class="sess">修复连接池泄漏并补上回归测试</div>
+    <div class="ws">dsh-mem</div>
+    <div class="views"><div>对话</div><div>轨迹</div><div>上下文</div><div>统计</div><div class="on">记忆</div></div>
+  </div>
+  <div class="toolbar">
+    <div class="title">记忆</div>
+    <div class="count">128 条</div>
+    <div class="sp"></div>
+    <div class="seg"><div>7 天</div><div class="on">30 天</div><div>90 天</div></div>
+    <div class="search"><span>⌕</span><span>搜索标题、正文、路径</span></div>
+    <div class="filter"><span class="pip"></span>筛选<span style="color:#6B7280">2</span></div>
+  </div>
+
+  <div class="body">
+    <div class="rail">
+      <div class="nav">
+        <div class="item"><span class="glyph"></span>时间线</div>
+        <div class="item on"><span class="glyph"></span>会话</div>
+        <div class="item"><span class="glyph"></span>文件</div>
+      </div>
+      <div class="card mini">
+        <div class="cap">近 30 天</div>
+        <div class="bars">
+          <i style="height:7px"></i><i style="height:12px"></i><i style="height:5px"></i><i style="height:17px"></i><i style="height:9px"></i><i style="height:22px" class="hot"></i><i style="height:15px"></i><i style="height:8px"></i><i style="height:19px"></i><i style="height:26px" class="hot"></i><i style="height:13px"></i><i style="height:10px"></i><i style="height:20px" class="hot"></i><i style="height:6px"></i><i style="height:14px"></i><i style="height:24px" class="hot"></i><i style="height:16px"></i><i style="height:9px"></i><i style="height:18px"></i><i style="height:11px"></i><i style="height:21px" class="hot"></i><i style="height:14px"></i><i style="height:7px"></i><i style="height:20px" class="hot"></i><i style="height:12px"></i><i style="height:27px" class="hot"></i><i style="height:17px"></i><i style="height:10px"></i><i style="height:15px"></i><i style="height:8px"></i>
+        </div>
+      </div>
+      <div class="card side-note">
+        <div class="cap">本会话</div>
+        <div class="row"><span class="dot" style="background:#C33D3D"></span>修复连接池泄漏</div>
+        <div class="row"><span class="dot" style="background:#7C8798"></span>改 store.ts、view.ts</div>
+        <div class="row"><span class="dot" style="background:#2F5BD0"></span>决策：SQLite 替代 JSON</div>
+      </div>
+    </div>
+
+    <div class="main">
+      <div class="group"><span class="d">今天</span><span class="n">6 条记录 · 2 次会话</span><span class="line"></span></div>
+
+      <div class="card-row focus">
+        <div class="r1">
+          <span class="intent">修复连接池泄漏并补上回归测试</span>
+          <span class="when">10:12</span>
+        </div>
+        <div class="meta">
+          <span class="dot" style="background:#C33D3D"></span><span class="dot" style="background:#7C8798"></span>
+          <span>5 条记录 · 2 个文件</span>
+          <span class="sp"></span>
+          <span class="open-link">打开原会话 →</span>
+        </div>
+        <div class="ticks">
+          <i style="background:#C33D3D"></i><i style="background:#C33D3D"></i><i style="background:#7C8798"></i><i style="background:#7C8798"></i><i style="background:#8A5A0F"></i>
+        </div>
+      </div>
+
+      <div class="card-row">
+        <div class="r1"><span class="intent">AGENTS.md 记一下项目结构原则</span><span class="when">09:40</span></div>
+        <div class="meta"><span class="dot" style="background:#C33D3D"></span><span class="dot" style="background:#7C8798"></span><span>3 条记录 · 1 个文件</span></div>
+        <div class="ticks"><i style="background:#C33D3D"></i><i style="background:#7C8798"></i><i style="background:#7C8798"></i></div>
+      </div>
+
+      <div class="group" style="margin-top:4px"><span class="d">昨天</span><span class="n">9 条记录 · 3 次会话</span><span class="line"></span></div>
+
+      <div class="card-row">
+        <div class="r1"><span class="intent">把记忆视图从列表改成按会话聚合</span><span class="when">18:44</span></div>
+        <div class="meta"><span class="dot" style="background:#1F7A57"></span><span class="dot" style="background:#7C8798"></span><span>7 条记录 · 6 个文件</span></div>
+        <div class="ticks"><i style="background:#1F7A57"></i><i style="background:#7C8798"></i><i style="background:#7C8798"></i><i style="background:#7C8798"></i><i style="background:#7C8798"></i><i style="background:#8A5A0F"></i><i style="background:#8A5A0F"></i></div>
+      </div>
+
+      <div class="card-row">
+        <div class="r1"><span class="intent">确认 FTS5 trigram 能命中中文</span><span class="when">14:02</span></div>
+        <div class="meta"><span class="dot" style="background:#8A5A0F"></span><span class="dot" style="background:#2F5BD0"></span><span>2 条记录 · 1 个文件</span></div>
+        <div class="ticks"><i style="background:#8A5A0F"></i><i style="background:#2F5BD0"></i></div>
+      </div>
+
+      <div class="card-row">
+        <div class="r1"><span class="intent">给 store 加 WAL 并压测 5k 条</span><span class="when">11:37</span></div>
+        <div class="meta"><span class="dot" style="background:#C33D3D"></span><span class="dot" style="background:#7C8798"></span><span>4 条记录 · 3 个文件</span></div>
+        <div class="ticks"><i style="background:#C33D3D"></i><i style="background:#7C8798"></i><i style="background:#7C8798"></i><i style="background:#7C8798"></i></div>
+      </div>
+
+      <div class="card-row">
+        <div class="r1"><span class="intent">重写 capture 的轮次缓冲</span><span class="when">09:05</span></div>
+        <div class="meta"><span class="dot" style="background:#2F5BD0"></span><span class="dot" style="background:#7C8798"></span><span>3 条记录 · 1 个文件</span></div>
+        <div class="ticks"><i style="background:#2F5BD0"></i><i style="background:#7C8798"></i><i style="background:#7C8798"></i></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="label">B · 选中一条 —— 重点：这条记忆的结论 + 一个主操作</div>
+<div class="frame">
+  <div class="shell">
+    <div class="sess">修复连接池泄漏并补上回归测试</div>
+    <div class="ws">dsh-mem</div>
+    <div class="views"><div>对话</div><div>轨迹</div><div>上下文</div><div>统计</div><div class="on">记忆</div></div>
+  </div>
+  <div class="toolbar">
+    <div class="title">记忆</div>
+    <div class="count">128 条</div>
+    <div class="sp"></div>
+    <div class="seg"><div>7 天</div><div class="on">30 天</div><div>90 天</div></div>
+    <div class="search"><span>⌕</span><span>连接池</span></div>
+    <div class="filter"><span class="pip"></span>筛选<span style="color:#6B7280">2</span></div>
+  </div>
+
+  <div class="body">
+    <div class="rail">
+      <div class="nav">
+        <div class="item"><span class="glyph"></span>时间线</div>
+        <div class="item on"><span class="glyph"></span>会话</div>
+        <div class="item"><span class="glyph"></span>文件</div>
+      </div>
+      <div class="card mini">
+        <div class="cap">近 30 天</div>
+        <div class="bars">
+          <i style="height:7px"></i><i style="height:12px"></i><i style="height:5px"></i><i style="height:17px"></i><i style="height:9px"></i><i style="height:22px" class="hot"></i><i style="height:15px"></i><i style="height:8px"></i><i style="height:19px"></i><i style="height:26px" class="hot"></i><i style="height:13px"></i><i style="height:10px"></i><i style="height:20px" class="hot"></i><i style="height:6px"></i><i style="height:14px"></i><i style="height:24px" class="hot"></i><i style="height:16px"></i><i style="height:9px"></i><i style="height:18px"></i><i style="height:11px"></i><i style="height:21px" class="hot"></i><i style="height:14px"></i><i style="height:7px"></i><i style="height:20px" class="hot"></i><i style="height:12px"></i><i style="height:27px" class="hot"></i><i style="height:17px"></i><i style="height:10px"></i><i style="height:15px"></i><i style="height:8px"></i>
+        </div>
+      </div>
+    </div>
+
+    <div class="main dim">
+      <div class="group"><span class="d">今天</span><span class="n">6 条记录 · 2 次会话</span><span class="line"></span></div>
+      <div class="card-row focus">
+        <div class="r1"><span class="intent">修复连接池泄漏并补上回归测试</span><span class="when">10:12</span></div>
+        <div class="meta"><span class="dot" style="background:#C33D3D"></span><span class="dot" style="background:#7C8798"></span><span>5 条记录 · 2 个文件</span></div>
+        <div class="ticks"><i style="background:#C33D3D"></i><i style="background:#C33D3D"></i><i style="background:#7C8798"></i><i style="background:#7C8798"></i><i style="background:#8A5A0F"></i></div>
+      </div>
+      <div class="card-row">
+        <div class="r1"><span class="intent">AGENTS.md 记一下项目结构原则</span><span class="when">09:40</span></div>
+        <div class="meta"><span class="dot" style="background:#C33D3D"></span><span class="dot" style="background:#7C8798"></span><span>3 条记录 · 1 个文件</span></div>
+      </div>
+      <div class="group" style="margin-top:4px"><span class="d">昨天</span><span class="n">9 条记录 · 3 次会话</span><span class="line"></span></div>
+      <div class="card-row">
+        <div class="r1"><span class="intent">把记忆视图从列表改成按会话聚合</span><span class="when">18:44</span></div>
+        <div class="meta"><span class="dot" style="background:#1F7A57"></span><span class="dot" style="background:#7C8798"></span><span>7 条记录 · 6 个文件</span></div>
+      </div>
+    </div>
+
+    <div class="drawer">
+      <div class="dh">
+        <div class="drow"><span class="badge bugfix"><span class="dot" style="background:#C33D3D"></span>修复</span><span>10:12 · 第 7 轮</span></div>
+        <h2>连接池泄漏：sqlite 句柄没关，WAL 文件一直增长</h2>
+      </div>
+      <div class="db">
+        <div class="para">三轮排查后定位到 close() 只关掉了主连接，WAL 的 shared memory 句柄仍被引用。加了一个 effect 级 disposer，并把关闭挪到插件卸载路径。</div>
+        <div class="more">展开全文</div>
+        <div>
+          <div class="sec-label">文件</div>
+          <div class="fileline">src/memory/store.ts</div>
+          <div class="fileline">tests/smoke.mjs</div>
+        </div>
+        <div class="fold">命令 3 条<span class="chev">▸</span></div>
+        <div class="fold">同一会话前后 2 条<span class="chev">▸</span></div>
+      </div>
+      <div class="dfoot">
+        <div class="btn primary">打开原会话 →</div>
+        <div class="btn ghost">复制 id</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="label">C · 时间线视图 —— 重点：今天</div>
+<div class="frame">
+  <div class="shell">
+    <div class="sess">修复连接池泄漏并补上回归测试</div>
+    <div class="ws">dsh-mem</div>
+    <div class="views"><div>对话</div><div>轨迹</div><div>上下文</div><div>统计</div><div class="on">记忆</div></div>
+  </div>
+  <div class="toolbar">
+    <div class="title">记忆</div>
+    <div class="count">128 条</div>
+    <div class="sp"></div>
+    <div class="seg"><div class="on">7 天</div><div>30 天</div><div>90 天</div></div>
+    <div class="search"><span>⌕</span><span>搜索标题、正文、路径</span></div>
+    <div class="filter">筛选</div>
+  </div>
+
+  <div class="body">
+    <div class="rail">
+      <div class="nav">
+        <div class="item on"><span class="glyph"></span>时间线</div>
+        <div class="item"><span class="glyph"></span>会话</div>
+        <div class="item"><span class="glyph"></span>文件</div>
+      </div>
+      <div class="card mini">
+        <div class="cap">近 30 天</div>
+        <div class="bars">
+          <i style="height:7px"></i><i style="height:12px"></i><i style="height:5px"></i><i style="height:17px"></i><i style="height:9px"></i><i style="height:22px" class="hot"></i><i style="height:15px"></i><i style="height:8px"></i><i style="height:19px"></i><i style="height:26px" class="hot"></i>
+        </div>
+      </div>
+      <div class="card side-note">
+        <div class="cap">本会话</div>
+        <div class="row"><span class="dot" style="background:#C33D3D"></span>修复连接池泄漏</div>
+        <div class="row"><span class="dot" style="background:#7C8798"></span>改 store.ts、view.ts</div>
+      </div>
+    </div>
+
+    <div class="main">
+      <div class="group"><span class="d" style="font-size:13.5px">今天 · 11 月 30 日</span><span class="n">6 条</span><span class="line"></span></div>
+      <div class="trow">
+        <div class="t">10:12</div><div class="l"><i style="background:#C33D3D"></i></div>
+        <div class="tcard focus"><div class="tt">修复连接池泄漏并补上回归测试</div><div class="tm">修复 2 · 改动 2 · 发现 1</div></div>
+      </div>
+      <div class="trow">
+        <div class="t">09:48</div><div class="l"><i style="background:#8A5A0F"></i></div>
+        <div class="tcard"><div class="tt">定位 WAL 增长：-shm 句柄未释放</div><div class="tm">发现 · 2 条记录</div></div>
+      </div>
+      <div class="trow">
+        <div class="t">09:20</div><div class="l"><i style="background:#7C8798"></i></div>
+        <div class="tcard"><div class="tt">store.close() 挪到插件卸载路径</div><div class="tm">改动 · src/memory/store.ts</div></div>
+      </div>
+      <div class="trow">
+        <div class="t">08:55</div><div class="l"><i style="background:#2F5BD0"></i></div>
+        <div class="tcard"><div class="tt">决策：WAL 保留，不加第二个写入进程</div><div class="tm">决策 · 1 条记录</div></div>
+      </div>
+
+      <div class="group" style="margin-top:6px"><span class="d" style="color:#3F4753">11 月 29 日</span><span class="n">4 条</span><span class="line"></span></div>
+      <div class="trow">
+        <div class="t">18:44</div><div class="l"><i style="background:#7C8798"></i></div>
+        <div class="tcard"><div class="tt">记忆视图改成按会话聚合</div><div class="tm">改动 · 6 个文件</div></div>
+      </div>
+      <div class="trow">
+        <div class="t">14:02</div><div class="l"><i style="background:#1F7A57"></i></div>
+        <div class="tcard"><div class="tt">新增「本会话」实时面板</div><div class="tm">特性 · src/memory/view.ts</div></div>
+      </div>
+      <div class="trow">
+        <div class="t">11:37</div><div class="l"><i style="background:#8A5A0F"></i></div>
+        <div class="tcard"><div class="tt">确认 FTS5 trigram 能命中中文</div><div class="tm">发现 · 1 个文件</div></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="label">D · 隐藏与折叠的东西</div>
+<div class="frame comp">
+  <div class="comp">
+    <div class="crow">
+      <div class="ccap">筛选面板</div>
+      <div class="popover">
+        <div class="pop-label">类型</div>
+        <div class="opt"><span class="dot" style="background:#C33D3D"></span>修复<span class="count">8</span></div>
+        <div class="opt"><span class="dot" style="background:#7C8798"></span>改动<span class="count">41</span></div>
+        <div class="opt"><span class="dot" style="background:#8A5A0F"></span>发现<span class="count">23</span></div>
+        <div class="opt"><span class="dot" style="background:#2F5BD0"></span>决策<span class="count">12</span></div>
+        <div class="opt" style="color:#6B7280"><span class="dot" style="background:#98A1AE"></span>重构<span class="count">6</span></div>
+        <div class="opt" style="color:#6B7280"><span class="dot" style="background:#98A1AE"></span>特性<span class="count">9</span></div>
+        <div class="pop-label" style="margin-top:4px">已生效</div>
+        <div class="opt" style="color:#2F5BD0">近 30 天 · 全部项目</div>
+      </div>
+      <div class="empty">
+        <div class="t">还没有记忆</div>
+        <div class="s">在这个目录做一轮工作再回来。<br />记录是自动的，不需要手动保存。</div>
+      </div>
+    </div>
+    <div class="crow" style="align-items:flex-start">
+      <div class="ccap">注入块（只读）</div>
+      <div class="inject">
+        [memory] Earlier work recorded in this directory.<br />
+        - last session: 修复连接池泄漏并补上回归测试<br />
+        - #42 bugfix 连接池泄漏：sqlite 句柄没关<br />
+        Call mem_get_observations with these ids for details.
+      </div>
+    </div>
+    <div class="crow">
+      <div class="ccap">操作</div>
+      <div class="btn primary">打开原会话 →</div>
+      <div class="btn ghost">复制 id</div>
+      <div class="btn ghost">在文件中显示</div>
+    </div>
+  </div>
+</div>
+
+</body>
+</html>
+

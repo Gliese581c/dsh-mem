@@ -1,0 +1,39 @@
+{
+  "name": "@local/dsh-mem",
+  "version": "0.4.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/plugin.js",
+  "exports": {
+    ".": "./dist/plugin.js",
+    "./client": "./dist/ui/view.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./assets/icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": ["dist", "docs/DETAIL.md", "locale/*.json", "assets/icon.svg", "python/chroma_bridge.py", "python/requirements.txt", "cordis.patch.yml", "README.md"],
+  "scripts": {
+    "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.json",
+    "test": "npm run build && node tests/smoke.mjs"
+  },
+  "optionalDependencies": {
+    "chromadb": "^3.5.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2"
+  },
+  "dsh": {
+    "bundle": { "patch": "./cordis.patch.yml" },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": ["@deepseek-ai/dsh-client-ui-conversation"]
+    }
+  }
+}
+
+
+
+
+

@@ -1,0 +1,12 @@
+node_modules/
+.dsh/
+*.log
+.DS_Store
+Thumbs.db
+tmp/
+release-artifacts/
+dist-runtime/
+__pycache__/
+*.pyc
+
+# dist/ 故意不忽略：用户 clone 后无需构建即可挂载插件

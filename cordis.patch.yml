@@ -1,0 +1,32 @@
+# This row loads the Host half; dsh.client in package.json loads the browser half.
+- insert:
+    - id: dsh-mem
+      name: '@local/dsh-mem'
+      config:
+        recall: true
+        route: true
+        maxRecords: 5000
+        # Redact high-confidence secrets (keys, tokens, PEM blocks) before storing text.
+        redact: true
+        # 'normal' keeps all turns; 'chill' drops pure read-only turns with <=1 target or no intent.
+        captureMode: normal
+        # Number of value-ranked records injected at session start (1–10).
+        recallLimit: 3
+        # Optional recency window in days for recall candidates; omit or 0 for no limit.
+        # recallRecencyDays: 30
+        # One bounded model call per session window writes the recall narrative.
+        observer: false
+        # Empty = keyword search only. Set to a running Chroma server, e.g. http://127.0.0.1:8000
+        chromaUrl: ''
+        # Which backend to use: off (keyword only), http (chromaUrl above), embedded (bundled Python runtime).
+        # chromaMode: off
+        # Manifest listing the embedded runtime assets; omit to use the project release default.
+        # runtimeManifestUrl: ''
+        # Python interpreter for the embedded bridge; omit to provision the bundled runtime.
+        # pythonPath: ''
+        # Hugging Face mirror for the embedding model download, e.g. https://hf-mirror.com
+        # hfEndpoint: ''
+        # Idle ms before the embedded bridge is released; 0 keeps it alive for the session.
+        # chromaIdleTimeoutMs: 300000
+        chromaCollection: dsh-mem
+

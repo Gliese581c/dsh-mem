@@ -1,0 +1,110 @@
+name: release-runtime
+
+# 产出各平台自包含 Python + ChromaDB 运行时，并发布带 sha256 的 runtime-manifest.json
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '发布 tag（留空则用触发 tag，例如 runtime-v0.4.0）'
+        required: false
+  push:
+    tags:
+      - 'runtime-v*'
+
+permissions:
+  contents: write
+
+env:
+  RUNTIME_OUT: dist-runtime
+
+jobs:
+  build:
+    name: build-${{ matrix.platform }}-${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: windows-latest, platform: win32, arch: x64 }
+          - { runner: macos-latest, platform: darwin, arch: arm64 }
+          - { runner: ubuntu-latest, platform: linux, arch: x64 }
+          # linux-arm64 需仓库启用 ubuntu-24.04-arm runner，默认关闭：
+          # - { runner: ubuntu-24.04-arm, platform: linux, arch: arm64 }
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve tag and version
+        id: meta
+        shell: bash
+        run: |
+          tag='${{ inputs.tag }}'
+          if [ -z "$tag" ]; then tag="${GITHUB_REF_NAME}"; fi
+          if [ -z "$tag" ]; then echo "missing tag: pass the workflow_dispatch tag input" >&2; exit 1; fi
+          version="${tag#runtime-v}"
+          version="${version#v}"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      - name: Install python 3.12
+        run: uv python install 3.12
+
+      - name: Build runtime
+        run: >-
+          node scripts/build-runtime.mjs
+          --platform ${{ matrix.platform }}
+          --arch ${{ matrix.arch }}
+          --out ${{ env.RUNTIME_OUT }}
+          --version ${{ steps.meta.outputs.version }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: runtime-${{ matrix.platform }}-${{ matrix.arch }}
+          path: |
+            ${{ env.RUNTIME_OUT }}/*.tar.gz
+            ${{ env.RUNTIME_OUT }}/asset-*.json
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve tag and version
+        id: meta
+        shell: bash
+        run: |
+          tag='${{ inputs.tag }}'
+          if [ -z "$tag" ]; then tag="${GITHUB_REF_NAME}"; fi
+          if [ -z "$tag" ]; then echo "missing tag: pass the workflow_dispatch tag input" >&2; exit 1; fi
+          version="${tag#runtime-v}"
+          version="${version#v}"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: ${{ env.RUNTIME_OUT }}
+          pattern: runtime-*
+          merge-multiple: true
+
+      - name: Merge manifests
+        run: >-
+          node scripts/build-runtime.mjs
+          --merge-manifests ${{ env.RUNTIME_OUT }}
+          --base-url "https://github.com/${{ github.repository }}/releases/download/${{ steps.meta.outputs.tag }}"
+          --version "${{ steps.meta.outputs.version }}"
+          --out ${{ env.RUNTIME_OUT }}/runtime-manifest.json
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: ${{ steps.meta.outputs.tag }}
+          files: |
+            ${{ env.RUNTIME_OUT }}/*.tar.gz
+            ${{ env.RUNTIME_OUT }}/runtime-manifest.json
+          fail_on_unmatched_files: true
