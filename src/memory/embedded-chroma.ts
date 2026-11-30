@@ -5,7 +5,8 @@ import { formatSemanticDocument } from './semantic-index.js';
 import type { Observation, SemanticHit, SemanticIndex, SemanticQueryOptions } from './types.js';
 
 const DEFAULT_COLLECTION = 'dsh-mem';
-const COLD_TIMEOUT_MS = 20_000; // first call imports chromadb and loads the embedding model
+const COLD_TIMEOUT_MS = 45_000; // first request imports chromadb and loads the embedding model from disk
+const PREPARE_TIMEOUT_MS = 180_000; // prepare() may finish an embedding-model download, so it gets its own budget
 const OP_TIMEOUT_MS = 8_000; // warm requests must not stall a memory search
 const CLOSE_TIMEOUT_MS = 1_000; // close is best-effort; terminate() follows anyway
 const DEFAULT_IDLE_TIMEOUT_MS = 300_000; // 5 min: release the Python heap between sessions
@@ -165,6 +166,7 @@ export function createEmbeddedSemanticIndex(options: EmbeddedSemanticIndexOption
             PYTHONUNBUFFERED: '1',
             ...(runtime.hfEndpoint !== undefined ? { HF_ENDPOINT: runtime.hfEndpoint } : {}),
             DSH_MEM_MODELS_DIR: ready.modelsDir,
+            DSH_MEM_CHROMA_CACHE_DIR: ready.chromaCacheDir,
           },
         });
         child = spawned;
@@ -250,8 +252,13 @@ export function createEmbeddedSemanticIndex(options: EmbeddedSemanticIndexOption
 
   async function available(): Promise<boolean> {
     if (runtime.resolveReady() === null) return false;
-    if (child !== null) return true;
-    return (await ensureProcess()) !== null;
+    try {
+      // A stdin handle proves nothing: only a real round trip shows the bridge imported chromadb and answers.
+      await request('ping', {});
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   async function upsert(records: readonly Observation[]): Promise<boolean> {
@@ -319,6 +326,9 @@ export function createEmbeddedSemanticIndex(options: EmbeddedSemanticIndexOption
   async function prepare(): Promise<boolean> {
     try {
       await options.runtime.prepare();
+      // Provisioned files are not a working engine: force the chromadb import and default embedding model now,
+      // so the first search never pays the cold start and a broken install surfaces here instead of silently.
+      await request('ping', { warm: true }, PREPARE_TIMEOUT_MS);
       return true;
     } catch (caught) {
       const reason = caught instanceof Error ? caught.message : String(caught);

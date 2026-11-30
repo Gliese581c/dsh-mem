@@ -192,9 +192,12 @@ const S = {
         minHeight: 52,
         boxSizing: 'border-box',
         display: 'flex',
+        // The panel can be narrower than the toolbar's single-line width; wrapping keeps every action reachable.
+        flexWrap: 'wrap',
         alignItems: 'center',
         gap: 8,
-        padding: '0 18px',
+        rowGap: 6,
+        padding: '8px 18px',
         background: 'var(--dsw-alias-bg-layer-1)',
         borderBottom: '1px solid var(--dsw-alias-border-l1)',
     },
@@ -298,6 +301,61 @@ const S = {
         font: 'inherit',
         fontSize: 12,
     },
+    settingsPop: {
+        position: 'absolute',
+        top: 38,
+        right: 0,
+        zIndex: 30,
+        width: 336,
+        maxHeight: '72vh',
+        overflowY: 'auto',
+        boxSizing: 'border-box',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 8,
+        padding: 12,
+        borderRadius: 10,
+        background: 'var(--dsw-alias-bg-layer-1)',
+        border: '1px solid var(--dsw-alias-border-l2)',
+        boxShadow: '0 8px 24px color-mix(in srgb, var(--dsw-alias-label-primary) 10%, transparent)',
+    },
+    panelLabel: { fontSize: 11, fontWeight: 600, color: 'var(--dsw-alias-label-secondary)' },
+    setRow: {
+        display: 'flex',
+        alignItems: 'center',
+        gap: 8,
+        justifyContent: 'space-between',
+        minHeight: 26,
+        fontSize: 12,
+        color: 'var(--dsw-alias-label-primary)',
+    },
+    setFieldLabel: { flex: '1 1 auto', minWidth: 0 },
+    setStack: { display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, color: 'var(--dsw-alias-label-primary)' },
+    setField: {
+        width: 92,
+        height: 26,
+        boxSizing: 'border-box',
+        padding: '0 7px',
+        border: '1px solid var(--dsw-alias-border-l2)',
+        borderRadius: 6,
+        background: 'var(--dsw-alias-bg-layer-1)',
+        color: 'var(--dsw-alias-label-primary)',
+        font: 'inherit',
+        fontSize: 12,
+    },
+    setWide: { width: '100%' },
+    setSelect: {
+        height: 26,
+        boxSizing: 'border-box',
+        padding: '0 6px',
+        border: '1px solid var(--dsw-alias-border-l2)',
+        borderRadius: 6,
+        background: 'var(--dsw-alias-bg-layer-1)',
+        color: 'var(--dsw-alias-label-primary)',
+        font: 'inherit',
+        fontSize: 12,
+    },
+    setCheck: { width: 14, height: 14, margin: 0, accentColor: 'var(--dsw-alias-brand-primary)', flex: 'none' },
     activeLine: { fontSize: 12, color: 'var(--dsw-alias-brand-primary)', wordBreak: 'break-word' },
     clear: {
         alignSelf: 'flex-start',
@@ -685,6 +743,17 @@ const S = {
     },
     secLabel: { marginBottom: 4, fontSize: 10, color: 'var(--dsw-alias-label-secondary)' },
     fileLine: { fontFamily: MONO, fontSize: 12, lineHeight: 1.65, color: 'var(--dsw-alias-label-secondary)', wordBreak: 'break-all' },
+    factList: {
+        margin: 0,
+        padding: '0 0 0 16px',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 4,
+        fontSize: 12,
+        lineHeight: 1.6,
+        color: 'var(--dsw-alias-label-primary)',
+    },
+    factItem: { wordBreak: 'break-word' },
     fold: {
         width: '100%',
         boxSizing: 'border-box',
@@ -827,8 +896,6 @@ window.__ModuleLoader__.load({
             fileCounts: 'W {w} · R {r}',
             filterByFile: 'Filter records',
             filesEmpty: 'No file activity recorded in this scope yet.',
-            export: 'Export',
-            import: 'Import',
             exported: 'Exported {n} records to dsh-mem-export.json',
             exportFailed: 'Could not export memory bundle',
             fileTooLarge: 'The file is larger than 16 MiB; pick a smaller export.',
@@ -886,6 +953,31 @@ window.__ModuleLoader__.load({
             semanticEnable: 'Enable semantic',
             semanticRetry: 'Retry semantic',
             semanticSynced: 'Semantic index synced {n} records',
+            settings: 'Settings',
+            quickActions: 'Quick actions',
+            exportJson: 'Export JSON',
+            importJson: 'Import JSON',
+            backfillAction: 'Backfill history',
+            backfillRunning: 'Backfilling…',
+            backfillDone: 'Scanned {scanned} sessions: imported {imported} / skipped {skipped}',
+            pluginConfig: 'Plugin config',
+            settingsUnavailable: 'The Host did not mount the settings API; export, import and backfill still work.',
+            settingsLoadFailed: 'Could not read the settings.',
+            recallLabel: 'Auto recall (recall)',
+            redactLabel: 'Auto redact (redact)',
+            observerLabel: 'Observer summary (observer)',
+            semanticInjectLabel: 'Per-turn semantic inject (semanticInject)',
+            captureModeLabel: 'Capture mode (normal / chill)',
+            chromaModeLabel: 'Vector backend (off / http / embedded)',
+            recallLimitLabel: 'Recall limit (1–10)',
+            recallRecencyLabel: 'Recency days (0 = unlimited)',
+            chromaUrlLabel: 'Chroma URL',
+            runtimeMirrorLabel: 'GitHub mirror prefix',
+            runtimeMirrorPlaceholder: 'https://gh-proxy.com/',
+            saveSettings: 'Save settings',
+            settingsSaved: 'Settings saved and applied',
+            facts: 'Facts',
+            readsFold: 'Read files ({n})',
         };
         const zh = {
             view: '记忆',
@@ -916,8 +1008,6 @@ window.__ModuleLoader__.load({
             fileCounts: '写 {w} · 读 {r}',
             filterByFile: '筛选记录',
             filesEmpty: '当前范围还没有记录到文件读写。',
-            export: '导出',
-            import: '导入',
             exported: '已导出 {n} 条记录到 dsh-mem-export.json',
             exportFailed: '导出记忆失败',
             fileTooLarge: '文件超过 16 MiB，请选择更小的导出文件。',
@@ -975,6 +1065,31 @@ window.__ModuleLoader__.load({
             semanticEnable: '启用语义',
             semanticRetry: '重试语义',
             semanticSynced: '已同步 {n} 条语义索引',
+            settings: '设置',
+            quickActions: '快速操作',
+            exportJson: '导出 JSON',
+            importJson: '导入 JSON',
+            backfillAction: '补全历史',
+            backfillRunning: '补全中…',
+            backfillDone: '已扫描 {scanned} 个会话：导入 {imported} / 跳过 {skipped}',
+            pluginConfig: '插件配置',
+            settingsUnavailable: 'Host 未挂载设置接口；导出、导入与补全历史仍可用。',
+            settingsLoadFailed: '读取设置失败。',
+            recallLabel: '自动召回 (recall)',
+            redactLabel: '自动脱敏 (redact)',
+            observerLabel: '观察者摘要 (observer)',
+            semanticInjectLabel: '每轮语义注入 (semanticInject)',
+            captureModeLabel: '采集模式 (normal / chill)',
+            chromaModeLabel: '向量后端 (off / http / embedded)',
+            recallLimitLabel: '召回条数 (1–10)',
+            recallRecencyLabel: '回溯天数 (0 = 不限)',
+            chromaUrlLabel: 'Chroma 地址',
+            runtimeMirrorLabel: 'GitHub 镜像前缀',
+            runtimeMirrorPlaceholder: 'https://gh-proxy.com/',
+            saveSettings: '保存设置',
+            settingsSaved: '设置已保存并生效',
+            facts: '要点',
+            readsFold: '已读文件 {n} 个',
         };
         function MemoryView(props) {
             // The owner passes `sessionId`; when a shell only supplies the selector, its snapshot carries the id.
@@ -1005,6 +1120,13 @@ window.__ModuleLoader__.load({
             const [fileTotal, setFileTotal] = React.useState(0);
             const [filesLoading, setFilesLoading] = React.useState(false);
             const [transferBusy, setTransferBusy] = React.useState(false);
+            const [backfillBusy, setBackfillBusy] = React.useState(false);
+            const [settingsOpen, setSettingsOpen] = React.useState(false);
+            const [settings, setSettings] = React.useState(null);
+            const [settingsSupported, setSettingsSupported] = React.useState(true);
+            // Starts true so the first paint of the panel says "reading", not "failed".
+            const [settingsLoading, setSettingsLoading] = React.useState(true);
+            const [settingsSaving, setSettingsSaving] = React.useState(false);
             const [mode, setMode] = React.useState('sessions');
             const [selected, setSelected] = React.useState('');
             // File rows can share one `latestId` (same turn touched several files), so files track their path.
@@ -1031,11 +1153,14 @@ window.__ModuleLoader__.load({
             const [previewOn, setPreviewOn] = React.useState(false);
             const [previewText, setPreviewText] = React.useState('');
             const [drawerFocus, setDrawerFocus] = React.useState(false);
+            // Neighbors fetched for a record the current list cannot see, e.g. opened from the files view.
+            const [nearRows, setNearRows] = React.useState([]);
             const runRef = React.useRef(0);
             const fileRunRef = React.useRef(0);
             const searchRef = React.useRef(null);
             const drawerRef = React.useRef(null);
             const filterRef = React.useRef(null);
+            const settingsRef = React.useRef(null);
             const importRef = React.useRef(null);
             const loadSessions = React.useCallback(async () => {
                 const call = rpc;
@@ -1225,8 +1350,14 @@ window.__ModuleLoader__.load({
                 setSelectedFile(row.path);
                 openSession(row.latestId);
             };
-            /** The drawer's "open original session" must also leave a files-scoped or other-session scope. */
+            /** "Open original session" from the drawer: jump to this turn in the shell, or move the list's scope. */
             const openRecordSession = (current) => {
+                const open = props?.openView;
+                if (current.sessionId === currentSessionId && typeof open === 'function') {
+                    open(current.turn > 0 ? 'trajectory' : 'chat', String(current.turn));
+                    closeDrawer();
+                    return;
+                }
                 scopeTouched.current = true;
                 setScope(current.sessionId);
                 setMode('sessions');
@@ -1242,6 +1373,47 @@ window.__ModuleLoader__.load({
                 document.addEventListener('mousedown', onDown);
                 return () => document.removeEventListener('mousedown', onDown);
             }, [filterOpen]);
+            React.useEffect(() => {
+                if (!settingsOpen)
+                    return;
+                const onDown = (event) => {
+                    if (settingsRef.current !== null && !settingsRef.current.contains(event.target))
+                        setSettingsOpen(false);
+                };
+                document.addEventListener('mousedown', onDown);
+                return () => document.removeEventListener('mousedown', onDown);
+            }, [settingsOpen]);
+            React.useEffect(() => {
+                if (!settingsOpen)
+                    return;
+                let alive = true;
+                const call = rpc;
+                if (call === null) {
+                    setSettingsSupported(false);
+                    setSettingsLoading(false);
+                    return;
+                }
+                setSettingsLoading(true);
+                call('settings_get', {})
+                    .then((read) => {
+                    if (!alive)
+                        return;
+                    setSettings(read?.settings ?? null);
+                    setSettingsSupported(read?.settings !== undefined && read?.settings !== null);
+                })
+                    .catch(() => {
+                    // A Host without the settings route keeps the quick actions usable.
+                    if (alive)
+                        setSettingsSupported(false);
+                })
+                    .finally(() => {
+                    if (alive)
+                        setSettingsLoading(false);
+                });
+                return () => {
+                    alive = false;
+                };
+            }, [settingsOpen]);
             const toggleKind = (kind) => {
                 setKinds((current) => current.includes(kind) ? current.filter((entry) => entry !== kind) : [...current, kind]);
             };
@@ -1354,6 +1526,58 @@ window.__ModuleLoader__.load({
                     setTransferBusy(false);
                 }
             }, [load, loadFiles, mode]);
+            const patchSettings = (patch) => {
+                setSettings((current) => (current === null ? current : { ...current, ...patch }));
+            };
+            const saveSettings = React.useCallback(async () => {
+                const call = rpc;
+                const draft = settings;
+                if (call === null || draft === null || settingsSaving)
+                    return;
+                setStatus('');
+                setOpError('');
+                setSettingsSaving(true);
+                try {
+                    const read = await call('settings_save', { patch: draft });
+                    if (read?.settings !== undefined)
+                        setSettings(read.settings);
+                    setStatus(t('settingsSaved'));
+                    // Backend, capture mode and recall bounds all change what the page reads next.
+                    void loadRuntimeStatus();
+                    void load();
+                }
+                catch (caught) {
+                    setOpError(reason(caught));
+                }
+                finally {
+                    setSettingsSaving(false);
+                }
+            }, [settings, settingsSaving, loadRuntimeStatus, load]);
+            const runBackfill = React.useCallback(async () => {
+                const call = rpc;
+                if (call === null || backfillBusy)
+                    return;
+                setStatus('');
+                setOpError('');
+                setBackfillBusy(true);
+                try {
+                    const read = await call('backfill', {});
+                    await load();
+                    if (mode === 'files')
+                        await loadFiles();
+                    setStatus(fmt(t('backfillDone'), {
+                        scanned: read?.scanned ?? 0,
+                        imported: read?.imported ?? 0,
+                        skipped: read?.skipped ?? 0,
+                    }));
+                }
+                catch (caught) {
+                    setOpError(reason(caught));
+                }
+                finally {
+                    setBackfillBusy(false);
+                }
+            }, [backfillBusy, load, loadFiles, mode]);
             const merge = React.useCallback(async () => {
                 const call = rpc;
                 if (call === null || groups.length === 0)
@@ -1448,6 +1672,10 @@ window.__ModuleLoader__.load({
                 // Esc still dismisses while editing; other shortcuts stand down inside fields.
                 const onKey = (event) => {
                     if (event.key === 'Escape') {
+                        if (settingsOpen) {
+                            setSettingsOpen(false);
+                            return;
+                        }
                         if (filterOpen) {
                             setFilterOpen(false);
                             return;
@@ -1514,7 +1742,7 @@ window.__ModuleLoader__.load({
                 };
                 window.addEventListener('keydown', onKey);
                 return () => window.removeEventListener('keydown', onKey);
-            }, [rows, fileRows, mode, selected, selectedFile, filterOpen, drawerVisible]);
+            }, [rows, fileRows, mode, selected, selectedFile, filterOpen, settingsOpen, drawerVisible]);
             React.useEffect(() => {
                 if (openId === '' || !drawerOn)
                     return;
@@ -1532,9 +1760,27 @@ window.__ModuleLoader__.load({
                     return;
                 }
                 call('detail', { ids: [openId] })
-                    .then((read) => {
-                    if (alive)
-                        setDetail(read?.records?.[0] ?? null);
+                    .then(async (read) => {
+                    const next = read?.records?.[0] ?? null;
+                    if (!alive)
+                        return;
+                    setDetail(next);
+                    setNearRows([]);
+                    if (next === null || next.sessionId === '')
+                        return;
+                    // The open list can be filtered or file-scoped, so ask the route for the session itself;
+                    // `rows` stays untouched. It is not a dependency: a list refresh must not reset the drawer.
+                    const hasSiblings = rows.some((row) => row.sessionId === next.sessionId && row.id !== next.id);
+                    if (hasSiblings)
+                        return;
+                    try {
+                        const siblings = await call('records', { sessionId: next.sessionId, limit: 20 });
+                        if (alive)
+                            setNearRows((siblings?.rows ?? []).filter((row) => row.id !== next.id));
+                    }
+                    catch {
+                        // Losing the neighbor list must not fail the record that did load.
+                    }
                 })
                     .catch((caught) => {
                     if (alive)
@@ -1607,6 +1853,79 @@ window.__ModuleLoader__.load({
                 style: { ...S.dot, width: 6, height: 6, background: 'var(--dsw-alias-state-success-primary)' },
                 'aria-hidden': true,
             }), t('semanticReady'));
+            const numberValue = (value, min, max) => {
+                const parsed = Math.floor(Number(value));
+                if (!Number.isFinite(parsed))
+                    return min;
+                return Math.min(max, Math.max(min, parsed));
+            };
+            const switchRow = (key, checked, onChange) => h('label', { style: S.setRow }, h('span', { style: S.setFieldLabel }, t(key)), h('input', {
+                type: 'checkbox',
+                style: S.setCheck,
+                checked,
+                onChange: (event) => onChange(event.target.checked),
+            }));
+            const selectRow = (key, value, options, onChange) => h('label', { style: S.setRow }, h('span', { style: S.setFieldLabel }, t(key)), h('select', { style: S.setSelect, value, onChange: (event) => onChange(event.target.value) }, options.map((option) => h('option', { key: option, value: option }, option))));
+            const settingsPanel = !settingsOpen
+                ? null
+                : h('div', { style: S.settingsPop, role: 'dialog', 'aria-label': t('settings') }, h('div', { style: S.panelLabel }, t('quickActions')), h('div', { style: S.editActions }, h('button', {
+                    type: 'button',
+                    style: transferBusy ? { ...S.btnGhost, ...S.btnDisabled } : S.btnGhost,
+                    disabled: transferBusy,
+                    onClick: () => void exportBundle(),
+                }, t('exportJson')), h('button', {
+                    type: 'button',
+                    style: transferBusy ? { ...S.btnGhost, ...S.btnDisabled } : S.btnGhost,
+                    disabled: transferBusy,
+                    onClick: () => importRef.current?.click(),
+                }, t('importJson')), h('button', {
+                    type: 'button',
+                    style: backfillBusy ? { ...S.btnGhost, ...S.btnDisabled } : S.btnGhost,
+                    disabled: backfillBusy,
+                    onClick: () => void runBackfill(),
+                }, backfillBusy ? t('backfillRunning') : t('backfillAction'))), h('div', { style: { ...S.panelLabel, marginTop: 4 } }, t('pluginConfig')), settingsLoading && settings === null
+                    ? h('div', { style: S.cap, role: 'status' }, t('loading'))
+                    : !settingsSupported
+                        ? h('div', { style: S.cap }, t('settingsUnavailable'))
+                        : settings === null
+                            ? h('div', { style: S.cap }, t('settingsLoadFailed'))
+                            : h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6 } }, switchRow('recallLabel', settings.recall, (recall) => patchSettings({ recall })), switchRow('redactLabel', settings.redact, (redact) => patchSettings({ redact })), switchRow('observerLabel', settings.observer, (observer) => patchSettings({ observer })), switchRow('semanticInjectLabel', settings.semanticInject, (semanticInject) => patchSettings({ semanticInject })), selectRow('captureModeLabel', settings.captureMode, ['normal', 'chill'], (value) => patchSettings({ captureMode: value === 'chill' ? 'chill' : 'normal' })), selectRow('chromaModeLabel', settings.chromaMode, ['off', 'http', 'embedded'], (value) => patchSettings({ chromaMode: value === 'embedded' ? 'embedded' : value === 'http' ? 'http' : 'off' })), h('label', { style: S.setRow }, h('span', { style: S.setFieldLabel }, t('recallLimitLabel')), h('input', {
+                                type: 'number',
+                                min: 1,
+                                max: 10,
+                                style: S.setField,
+                                value: String(settings.recallLimit),
+                                onChange: (event) => patchSettings({ recallLimit: numberValue(event.target.value, 1, 10) }),
+                            })), h('label', { style: S.setRow }, h('span', { style: S.setFieldLabel }, t('recallRecencyLabel')), h('input', {
+                                type: 'number',
+                                min: 0,
+                                style: S.setField,
+                                value: String(settings.recallRecencyDays),
+                                onChange: (event) => patchSettings({
+                                    recallRecencyDays: numberValue(event.target.value, 0, Number.MAX_SAFE_INTEGER),
+                                }),
+                            })), settings.chromaMode === 'http'
+                                ? h('label', { style: S.setStack }, h('span', null, t('chromaUrlLabel')), h('input', {
+                                    type: 'text',
+                                    style: { ...S.setField, ...S.setWide },
+                                    value: settings.chromaUrl,
+                                    placeholder: 'http://localhost:8000',
+                                    onChange: (event) => patchSettings({ chromaUrl: event.target.value }),
+                                }))
+                                : null, settings.chromaMode === 'embedded'
+                                ? h('label', { style: S.setStack }, h('span', null, t('runtimeMirrorLabel')), h('input', {
+                                    type: 'text',
+                                    style: { ...S.setField, ...S.setWide },
+                                    value: settings.runtimeMirror,
+                                    placeholder: t('runtimeMirrorPlaceholder'),
+                                    onChange: (event) => patchSettings({ runtimeMirror: event.target.value }),
+                                }))
+                                : null, h('button', {
+                                type: 'button',
+                                style: settingsSaving ? { ...S.btnPrimary, ...S.btnDisabled } : S.btnPrimary,
+                                disabled: settingsSaving,
+                                onClick: () => void saveSettings(),
+                            }, t('saveSettings'))));
             const toolbar = h('div', { style: S.toolbar }, h('h1', { style: S.toolbarTitle }, t('heading')), h('span', { style: S.toolbarCount }, fmt(t(mode === 'files' ? 'filesTotalMeta' : 'totalMeta'), { n: mode === 'files' ? fileTotal : total })), h('span', { style: S.toolbarScope, title: scope === '' ? t('allSessions') : scope }, scopeLabel), h('span', { style: S.spacer }), h('div', { style: S.rangeGroup, role: 'group', 'aria-label': t('dateRange') }, RANGES.map((value) => rangeChip(value))), h('div', { style: S.searchWrap }, h('span', { style: S.searchIcon, 'aria-hidden': true }, '⌕'), h('input', {
                 ref: searchRef,
                 style: S.searchInput,
@@ -1626,17 +1945,7 @@ window.__ModuleLoader__.load({
                 style: previewOn ? S.btnOn : S.btnGhost,
                 'aria-pressed': previewOn,
                 onClick: () => setPreviewOn(!previewOn),
-            }, t('preview')), h('button', {
-                type: 'button',
-                style: transferBusy ? { ...S.btnGhost, ...S.btnDisabled } : S.btnGhost,
-                disabled: transferBusy,
-                onClick: () => void exportBundle(),
-            }, t('export')), h('button', {
-                type: 'button',
-                style: transferBusy ? { ...S.btnGhost, ...S.btnDisabled } : S.btnGhost,
-                disabled: transferBusy,
-                onClick: () => importRef.current?.click(),
-            }, t('import')), h('input', {
+            }, t('preview')), h('input', {
                 ref: importRef,
                 type: 'file',
                 accept: 'application/json,.json',
@@ -1658,7 +1967,13 @@ window.__ModuleLoader__.load({
                             ? t('semanticRetry')
                             : t('semanticEnable')), groups.length === 0
                 ? null
-                : h('button', { type: 'button', style: S.btnGhost, onClick: () => void merge() }, fmt(t('mergeCount'), { n: groups.length })));
+                : h('button', { type: 'button', style: S.btnGhost, onClick: () => void merge() }, fmt(t('mergeCount'), { n: groups.length })), h('div', { style: S.filterWrap, ref: settingsRef }, h('button', {
+                type: 'button',
+                style: settingsOpen ? S.btnOn : S.btnGhost,
+                'aria-expanded': settingsOpen,
+                'aria-haspopup': 'dialog',
+                onClick: () => setSettingsOpen(!settingsOpen),
+            }, `⚙ ${t('settings')}`), settingsPanel));
             const rail = h('aside', { style: S.rail }, h('div', { style: S.nav, role: 'group', 'aria-label': t('switchView') }, navItem('timeline', t('timeline')), navItem('sessions', t('sessions')), navItem('files', t('files'))), h('div', { style: { ...S.card, ...S.mini } }, h('div', { style: S.cap }, t('last30')), h('div', { style: S.bars }, (stats?.days ?? []).map((day) => h('div', {
                 key: day.day,
                 style: {
@@ -1832,18 +2147,30 @@ window.__ModuleLoader__.load({
                         closeDrawer();
                 },
             }, ...mainParts);
-            const near = record === null
+            const siblings = record === null
                 ? []
                 : rows.filter((row) => row.sessionId === record.sessionId && row.id !== record.id);
+            const near = siblings.length > 0 ? siblings : nearRows;
             const detailBody = record === null
                 ? null
                 : h('div', { style: S.drawerBody }, record.text === ''
                     ? null
                     : h('p', { style: expanded ? S.para : { ...S.para, ...S.clamp3 } }, record.text), record.text !== '' && !expanded
                     ? h('button', { type: 'button', style: S.more, onClick: () => setExpanded(true) }, t('expand'))
-                    : null, record.files.length === 0
+                    : null, record.facts.length === 0
                     ? null
-                    : h('div', null, h('div', { style: S.secLabel }, t('files')), record.files.map((file) => h('div', { key: file, style: S.fileLine }, file))), record.cmds.length === 0
+                    : h('div', null, h('div', { style: S.secLabel }, t('facts')), h('ul', { style: S.factList }, record.facts.map((fact, index) => h('li', { key: `fact${index}`, style: S.factItem }, fact)))), record.files.length === 0
+                    ? null
+                    : h('div', null, h('div', { style: S.secLabel }, t('files')), record.files.map((file) => h('div', { key: file, style: S.fileLine }, file))), record.reads.length === 0
+                    ? null
+                    : h('div', null, h('button', {
+                        type: 'button',
+                        style: S.fold,
+                        'aria-expanded': fold === 'reads',
+                        onClick: () => setFold(fold === 'reads' ? '' : 'reads'),
+                    }, fmt(t('readsFold'), { n: record.reads.length }), h('span', { style: { ...S.foldChev, transform: fold === 'reads' ? 'rotate(90deg)' : 'none' }, 'aria-hidden': true }, '›')), fold === 'reads'
+                        ? h('div', { style: S.foldBody }, record.reads.map((file, index) => h('div', { key: `r${index}`, style: S.fileLine }, file)))
+                        : null), record.cmds.length === 0
                     ? null
                     : h('div', null, h('button', {
                         type: 'button',

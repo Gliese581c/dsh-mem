@@ -16,16 +16,18 @@
         # recallRecencyDays: 30
         # One bounded model call per session window writes the recall narrative.
         observer: false
+        # Mix prompt-relevant semantic hits into the recall block; needs chromaMode http or embedded.
+        # semanticInject: false
         # Empty = keyword search only. Set to a running Chroma server, e.g. http://127.0.0.1:8000
         chromaUrl: ''
         # Which backend to use: off (keyword only), http (chromaUrl above), embedded (bundled Python runtime).
         # chromaMode: off
         # Manifest listing the embedded runtime assets; omit to use the project release default.
         # runtimeManifestUrl: ''
+        # Release proxy for the embedded runtime download: a URL prefix, or a template containing {url}.
+        # runtimeMirror: ''
         # Python interpreter for the embedded bridge; omit to provision the bundled runtime.
         # pythonPath: ''
-        # Hugging Face mirror for the embedding model download, e.g. https://hf-mirror.com
-        # hfEndpoint: ''
         # Idle ms before the embedded bridge is released; 0 keeps it alive for the session.
         # chromaIdleTimeoutMs: 300000
         chromaCollection: dsh-mem

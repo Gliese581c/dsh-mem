@@ -35,8 +35,11 @@ export function capture(store, turns, seen, session, event, chroma, options) {
             const text = clamp(clean(textOf(data?.content)), 2000);
             if (turn.intent === '')
                 turn.intent = clamp(text, 200);
-            if (text !== '')
-                store.savePrompt(sid, event.seq, projectOf(session).project, text);
+            if (text !== '') {
+                const project = projectOf(session).project;
+                store.savePrompt(sid, event.seq, project, text);
+                options?.onUserPrompt?.(sid, project, text);
+            }
             return;
         }
         case 'tool/call': {

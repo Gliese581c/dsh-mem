@@ -5,6 +5,7 @@
 import type {
   ChromaMode,
   DuplicateGroup,
+  EditableSettings,
   ExportBundle,
   FileStatRow,
   ImportResult,
@@ -31,7 +32,9 @@ export type RpcMethod =
   | 'export'
   | 'import'
   | 'runtime_status'
-  | 'runtime_prepare';
+  | 'runtime_prepare'
+  | 'settings_get'
+  | 'settings_save';
 
 /** A record row plus the epoch the view formats in the list. */
 export interface ViewRow extends IndexItem {
@@ -174,6 +177,14 @@ export interface RuntimeStatusPayload {
 
 export interface RuntimePreparePayload extends RuntimeStatusPayload {
   backfilled: number;
+}
+
+export interface SettingsPayload {
+  settings: EditableSettings;
+}
+
+export interface SettingsSaveQuery {
+  patch: Partial<EditableSettings>;
 }
 
 /** Envelope the Host route answers with, matching the connection RPC. */

@@ -17,7 +17,9 @@ const SEMANTIC_BATCH = 100;
 /** The default `maxRecords` in `plugin.ts`; the route cannot see the configured cap, so it reloads
  *  at most what the store keeps by default. */
 const SEMANTIC_BACKFILL_LIMIT = 5000;
-export function registerViewApi(ctx, store, query, chroma, captureMode, semanticRuntime) {
+export function registerViewApi(ctx, store, query, chroma, 
+// A getter lets `backfill` see the capture mode the settings panel saved after startup.
+captureMode, semanticRuntime, settingsManager) {
     ctx.effect(
     // webServer.register hands its disposer back as `unknown`; the effect takes it as the cleanup.
     () => ctx.webServer.register({
@@ -50,7 +52,7 @@ export function registerViewApi(ctx, store, query, chroma, captureMode, semantic
                 rpcId = String(body.rpcId ?? '');
                 method = String(body.method ?? '');
                 const payload = (body.payload ?? body);
-                const value = await handleRpc(store, query, chroma, captureMode, semanticRuntime, method, payload);
+                const value = await handleRpc(store, query, chroma, captureMode, semanticRuntime, settingsManager, method, payload);
                 if (value === undefined) {
                     const envelope = {
                         type: 'server-response',
@@ -74,7 +76,7 @@ export function registerViewApi(ctx, store, query, chroma, captureMode, semantic
         },
     }), 'dsh-mem: read route');
 }
-async function handleRpc(store, query, chroma, captureMode, semanticRuntime, method, payload) {
+async function handleRpc(store, query, chroma, captureMode, semanticRuntime, settingsManager, method, payload) {
     if (method === 'records') {
         const query = payload;
         const found = store.list(normalizeSearch({ ...query, obsType: query.obsType ?? query.kind }));
@@ -149,7 +151,7 @@ async function handleRpc(store, query, chroma, captureMode, semanticRuntime, met
             limit: Number(input.limit) || 50,
             project: typeof input.project === 'string' && input.project !== '' ? input.project : undefined,
             chroma,
-            captureMode,
+            captureMode: typeof captureMode === 'function' ? captureMode() : captureMode,
         }));
     }
     if (method === 'sessions') {
@@ -228,6 +230,22 @@ async function handleRpc(store, query, chroma, captureMode, semanticRuntime, met
             }
         }
         return { mode: 'embedded', ...semanticRuntime.status(), backfilled };
+    }
+    if (method === 'settings_get') {
+        if (settingsManager === undefined)
+            throw new Error('Settings manager is not available.');
+        return { settings: settingsManager.get() };
+    }
+    if (method === 'settings_save') {
+        if (settingsManager === undefined)
+            throw new Error('Settings manager is not available.');
+        const input = payload;
+        const patch = input.patch;
+        // A malformed patch must fail before the manager writes anything.
+        if (patch === null || typeof patch !== 'object' || Array.isArray(patch)) {
+            throw new Error('Invalid settings patch: expected an object.');
+        }
+        return { settings: await settingsManager.update(patch) };
     }
     return undefined;
 }

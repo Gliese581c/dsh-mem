@@ -20,6 +20,8 @@ export type CaptureMode = 'normal' | 'chill';
 
 export interface CaptureOptions {
   readonly mode?: CaptureMode;
+  /** Runs on every non-empty user prompt, so a caller can prefetch semantic hits before assembly. */
+  readonly onUserPrompt?: (sessionId: string, project: string, text: string) => void;
 }
 
 export interface SessionEventLike {
@@ -76,7 +78,11 @@ export function capture(
       const data = event.data as UserMessageData;
       const text = clamp(clean(textOf(data?.content)), 2000);
       if (turn.intent === '') turn.intent = clamp(text, 200);
-      if (text !== '') store.savePrompt(sid, event.seq, projectOf(session).project, text);
+      if (text !== '') {
+        const project = projectOf(session).project;
+        store.savePrompt(sid, event.seq, project, text);
+        options?.onUserPrompt?.(sid, project, text);
+      }
       return;
     }
     case 'tool/call': {

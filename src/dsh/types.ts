@@ -120,9 +120,13 @@ export interface PluginConfig {
   chromaMode?: 'off' | 'http' | 'embedded';
   chromaCollection?: string;
   runtimeManifestUrl?: string;
+  /** Release proxy for the embedded runtime download: a prefix, or a template containing `{url}`. */
+  runtimeMirror?: string;
   pythonPath?: string;
   hfEndpoint?: string;
   chromaIdleTimeoutMs?: number;
+  /** Mix prompt-relevant semantic hits into the recall block; needs an enabled backend. */
+  semanticInject?: boolean;
   /** One bounded model call per session window writes the narrative. Off by default. */
   observer?: boolean;
   redact?: boolean;

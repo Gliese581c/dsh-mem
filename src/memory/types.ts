@@ -207,6 +207,25 @@ export interface SemanticRuntime {
   prepare(): Promise<boolean>;
 }
 
+/** The settings the view may change at runtime; `settings.json` persists them next to the store. */
+export interface EditableSettings {
+  recall: boolean;
+  captureMode: 'normal' | 'chill';
+  observer: boolean;
+  redact: boolean;
+  semanticInject: boolean;
+  recallLimit: number;
+  recallRecencyDays: number;
+  chromaMode: ChromaMode;
+  chromaUrl: string;
+  runtimeMirror: string;
+}
+
+export interface SettingsManager {
+  get(): EditableSettings;
+  update(patch: Partial<EditableSettings>): Promise<EditableSettings> | EditableSettings;
+}
+
 /** Compact row every index-shaped tool returns. */
 export interface IndexItem {
   id: number;

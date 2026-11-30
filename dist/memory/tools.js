@@ -11,7 +11,9 @@ const TEXT_OUTPUT = {
     schema: { type: 'object' },
     render: (_args, value) => [{ type: 'text', text: value.content }],
 };
-export function createMemoryTools(store, chroma, query, recallOptions, captureMode) {
+export function createMemoryTools(store, chroma, query, recallOptions, 
+// A getter keeps a settings-panel switch visible to `mem_backfill` without re-registering tools.
+captureMode) {
     return [
         {
             name: 'mem_search',
@@ -301,7 +303,7 @@ export function createMemoryTools(store, chroma, query, recallOptions, captureMo
                     limit: Number(input.limit) || 50,
                     project: typeof input.project === 'string' && input.project !== '' ? input.project : undefined,
                     chroma,
-                    captureMode,
+                    captureMode: typeof captureMode === 'function' ? captureMode() : captureMode,
                 });
                 return {
                     ...result,

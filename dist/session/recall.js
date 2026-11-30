@@ -14,6 +14,8 @@ const RECALL_WORK = 3;
 const RECALL_CHARS = 1200;
 const DAY_MS = 86_400_000;
 const HALF_LIFE_DAYS = 7;
+/** 6 clears scoreRecord's 4.5 ceiling (decision 3.0 + agent 1.5), so the best prompt match is always shown. */
+const SEMANTIC_TOP_WEIGHT = 6;
 const KIND_WEIGHT = {
     decision: 3.0,
     bugfix: 2.5,
@@ -23,7 +25,7 @@ const KIND_WEIGHT = {
     change: 1.0,
 };
 const AGENT_BONUS = 1.5;
-export function registerRecall(ctx, store, options) {
+export function registerRecall(ctx, store, optionsOrGetter) {
     ctx.effect(
     // systemPrompt hands its disposer back as `unknown`; the effect takes it as the cleanup.
     () => ctx.systemPrompt.section({
@@ -44,7 +46,17 @@ export function registerRecall(ctx, store, options) {
                 }
                 return '';
             }
-            return recallBlock(store, session, options);
+            if (typeof optionsOrGetter === 'function') {
+                const live = optionsOrGetter();
+                if (live.enabled === false)
+                    return '';
+                return recallBlock(store, session, {
+                    limit: live.limit,
+                    recencyDays: live.recencyDays,
+                    semanticIds: live.semanticIds?.(String(session.id)),
+                });
+            }
+            return recallBlock(store, session, optionsOrGetter);
         },
     }), 'dsh-mem: recall');
 }
@@ -78,8 +90,9 @@ export function recallBlockFor(store, input) {
         offset: 0,
         orderBy: 'date_desc',
     }).rows;
+    const semantic = semanticMatches(store, input, from);
     const open = store.openWork(input.project, RECALL_WORK);
-    if (others.length === 0 && open.length === 0)
+    if (others.length === 0 && semantic.length === 0 && open.length === 0)
         return '';
     const lines = ['[memory] Earlier work recorded in this directory. Open a row only when it is relevant:'];
     // Anchor the session summary to the chronologically latest other-session row before value reranking.
@@ -101,8 +114,20 @@ export function recallBlockFor(store, input) {
     if (open.length > 0) {
         lines.push(`- open: ${open.map((item) => clamp(clean(item.item), 70)).join(' · ')}`);
     }
-    const ranked = [...others]
-        .map((record) => ({ record, score: scoreRecord(record, now) }))
+    // A prompt-matched row is appended to the recency pool, then weighted by its semantic rank so the
+    // tail of the semantic list still competes with value ranking instead of flooding the window.
+    const boost = new Map();
+    semantic.forEach((record, index) => boost.set(record.id, SEMANTIC_TOP_WEIGHT / (1 + index)));
+    const pool = [...others];
+    const known = new Set(others.map((record) => record.id));
+    for (const record of semantic) {
+        if (known.has(record.id))
+            continue;
+        known.add(record.id);
+        pool.push(record);
+    }
+    const ranked = pool
+        .map((record) => ({ record, score: scoreRecord(record, now) + (boost.get(record.id) ?? 0) }))
         .sort((a, b) => b.score - a.score || b.record.createdAt - a.record.createdAt || b.record.id - a.record.id)
         .slice(0, limit);
     const footer = 'Call mem_get_observations with these ids for details; mem_search covers the rest.';
@@ -122,6 +147,26 @@ export function recallBlockFor(store, input) {
     if (added)
         lines.push(footer);
     return clamp(lines.join('\n'), RECALL_CHARS);
+}
+/** The prompt's semantic hits that still belong to this project, session scope and recency window. */
+function semanticMatches(store, input, from) {
+    const ids = input.semanticIds ?? [];
+    if (ids.length === 0)
+        return [];
+    const byId = new Map(store.get(ids).map((record) => [record.id, record]));
+    const matches = [];
+    // Iterate the ids, not the rows: their order is the semantic rank the boost below depends on.
+    for (const id of ids) {
+        const record = byId.get(id);
+        if (record === undefined || record.project !== input.project)
+            continue;
+        if (input.excludeSessionId !== undefined && record.sessionId === input.excludeSessionId)
+            continue;
+        if (from !== undefined && record.createdAt < from)
+            continue;
+        matches.push(record);
+    }
+    return matches;
 }
 function clampLimit(value) {
     if (typeof value !== 'number' || !Number.isFinite(value))

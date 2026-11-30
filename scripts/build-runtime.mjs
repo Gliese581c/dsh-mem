@@ -10,6 +10,12 @@ const ARCHES = new Set(['x64', 'arm64']);
 const REQUIREMENTS = 'python/requirements.txt';
 const BRIDGE = 'python/chroma_bridge.py';
 
+// chromadb 默认嵌入函数的模型名，同时是缓存目录 chroma-cache/<model>/ 的最后一段
+const MODEL_NAME = 'all-MiniLM-L6-v2';
+const CACHE_DIR = 'chroma-cache';
+// ONNXMiniLM_L6_V2._download_model_if_not_exists 认这六个文件，缺任何一个就会重新下载
+const MODEL_FILES = ['config.json', 'model.onnx', 'special_tokens_map.json', 'tokenizer_config.json', 'tokenizer.json', 'vocab.txt'];
+
 // 纯冗余目录：删了不影响 import，体积却能省下几十 MB（Lib/test 最大）
 const PRUNE_DIRS = new Set(['__pycache__', 'test', 'tests', 'idlelib', 'ensurepip', 'tkinter', 'turtledemo', 'lib2to3']);
 
@@ -95,6 +101,32 @@ function installPackages(pythonExe, requirementsPath) {
   });
 }
 
+// 在 CI 机房把 chromadb 默认 ONNX 模型下到归档里，用户端首次运行才不用等 79 MiB 的 S3 下载
+const WARM_MODEL = `
+import sys
+from pathlib import Path
+
+from chromadb.utils.embedding_functions import DefaultEmbeddingFunction
+from chromadb.utils.embedding_functions.onnx_mini_lm_l6_v2 import ONNXMiniLM_L6_V2
+
+ONNXMiniLM_L6_V2.DOWNLOAD_PATH = Path(sys.argv[1])
+DefaultEmbeddingFunction()(["dsh-mem warmup"])
+print("default embedding model ready:", ONNXMiniLM_L6_V2.DOWNLOAD_PATH)
+`;
+
+function warmModelCache(pythonExe, modelDir, cwd) {
+  run(pythonExe, ['-c', WARM_MODEL, modelDir], {
+    stdio: 'inherit',
+    cwd,
+    env: { ...process.env, PYTHONNOUSERSITE: '1', PYTHONPATH: '' },
+  });
+  const extracted = path.join(modelDir, 'onnx');
+  const missing = MODEL_FILES.filter((name) => !fs.existsSync(path.join(extracted, name)));
+  if (missing.length > 0) throw new Error(`chromadb model warm-up is incomplete, missing: ${missing.join(', ')}`);
+  // 六个文件齐了 chromadb 就不再读 onnx.tar.gz，删掉省 79 MiB
+  fs.rmSync(path.join(modelDir, 'onnx.tar.gz'), { force: true });
+}
+
 function sha256File(file) {
   return createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 }
@@ -103,7 +135,7 @@ function pythonEntry(platform) {
   return platform === 'win32' ? 'python/python.exe' : 'python/bin/python3';
 }
 
-function build({ platform, arch, outDir, version, pythonDir }) {
+function build({ platform, arch, outDir, version, pythonDir, warmModel = true }) {
   if (!PLATFORMS.has(platform)) throw new Error(`--platform must be one of ${[...PLATFORMS]}`);
   if (!ARCHES.has(arch)) throw new Error(`--arch must be one of ${[...ARCHES]}`);
   if (!outDir) throw new Error('--out is required');
@@ -137,9 +169,16 @@ function build({ platform, arch, outDir, version, pythonDir }) {
       env: { ...process.env, PYTHONNOUSERSITE: '1', PYTHONPATH: '' },
     });
 
+    const cacheDir = path.join(runtimeDir, CACHE_DIR);
+    if (warmModel) {
+      warmModelCache(pythonExe, path.join(cacheDir, MODEL_NAME), staging);
+      console.log(`[build] chromadb default model baked into ${CACHE_DIR}/${MODEL_NAME}`);
+    }
+
     const file = `dsh-mem-v${cleanVersion(version)}-${platform}-${arch}.tar.gz`;
     const tarPath = path.join(out, file);
-    run('tar', ['-czf', tarPath, '-C', runtimeDir, 'python', 'chroma_bridge.py'], { stdio: 'inherit' });
+    const cacheEntries = fs.existsSync(cacheDir) ? [CACHE_DIR] : [];
+    run('tar', ['-czf', tarPath, '-C', runtimeDir, 'python', 'chroma_bridge.py', ...cacheEntries], { stdio: 'inherit' });
 
     const asset = {
       platform,
@@ -185,7 +224,10 @@ function mergeManifests({ dir, baseUrl, version, outFile }) {
 }
 
 function main() {
-  const opts = parseArgs(process.argv.slice(2));
+  const argv = process.argv.slice(2);
+  // 裸开关：本机无网调试时可以跳过 79 MiB 的模型预热
+  const warmModel = !argv.includes('--no-warm-model');
+  const opts = parseArgs(argv.filter((arg) => arg !== '--no-warm-model'));
   if (opts['merge-manifests']) {
     mergeManifests({
       dir: path.resolve(opts['merge-manifests']),
@@ -201,6 +243,7 @@ function main() {
     outDir: opts.out,
     version: opts.version,
     pythonDir: opts['python-dir'],
+    warmModel,
   });
 }
 

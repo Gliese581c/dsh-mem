@@ -31,6 +31,8 @@ import type {
   RpcEnvelope,
   RuntimePreparePayload,
   RuntimeStatusPayload,
+  SettingsPayload,
+  SettingsSaveQuery,
   StatsPayload,
   StatsQuery,
   UpdatePayload,
@@ -42,7 +44,7 @@ import type { SessionQueryLike } from '../dsh/types.js';
 import { normalizeSearch, toIndexItem } from './tools.js';
 import { clean, clamp, basename, isoDate } from '../shared/text.js';
 import { TEXT_MAX } from '../shared/limits.js';
-import type { ExportBundle, MemoryStore, SemanticIndex, SemanticRuntime } from './types.js';
+import type { ExportBundle, MemoryStore, SemanticIndex, SemanticRuntime, SettingsManager } from './types.js';
 
 /** 16 MiB: a full export bundle for the default 5000-record cap stays far below it, and the view
  *  enforces the same ceiling before it reads an import file. */
@@ -70,15 +72,18 @@ type RouteValue =
   | ExportPayload
   | ImportPayload
   | RuntimeStatusPayload
-  | RuntimePreparePayload;
+  | RuntimePreparePayload
+  | SettingsPayload;
 
 export function registerViewApi(
   ctx: PluginContext,
   store: MemoryStore,
   query?: SessionQueryLike,
   chroma?: SemanticIndex,
-  captureMode?: 'normal' | 'chill',
+  // A getter lets `backfill` see the capture mode the settings panel saved after startup.
+  captureMode?: 'normal' | 'chill' | (() => 'normal' | 'chill'),
   semanticRuntime?: SemanticRuntime,
+  settingsManager?: SettingsManager,
 ): void {
   ctx.effect(
     // webServer.register hands its disposer back as `unknown`; the effect takes it as the cleanup.
@@ -113,7 +118,7 @@ export function registerViewApi(
             rpcId = String(body.rpcId ?? '');
             method = String(body.method ?? '');
             const payload = (body.payload ?? body) as Record<string, unknown>;
-            const value = await handleRpc(store, query, chroma, captureMode, semanticRuntime, method, payload);
+            const value = await handleRpc(store, query, chroma, captureMode, semanticRuntime, settingsManager, method, payload);
             if (value === undefined) {
               const envelope: RpcEnvelope<never> = {
                 type: 'server-response',
@@ -143,8 +148,9 @@ async function handleRpc(
   store: MemoryStore,
   query: SessionQueryLike | undefined,
   chroma: SemanticIndex | undefined,
-  captureMode: 'normal' | 'chill' | undefined,
+  captureMode: 'normal' | 'chill' | (() => 'normal' | 'chill') | undefined,
   semanticRuntime: SemanticRuntime | undefined,
+  settingsManager: SettingsManager | undefined,
   method: string,
   payload: Record<string, unknown>,
 ): Promise<RouteValue | undefined> {
@@ -215,7 +221,7 @@ async function handleRpc(
       limit: Number(input.limit) || 50,
       project: typeof input.project === 'string' && input.project !== '' ? input.project : undefined,
       chroma,
-      captureMode,
+      captureMode: typeof captureMode === 'function' ? captureMode() : captureMode,
     })) satisfies BackfillPayload;
   }
   if (method === 'sessions') {
@@ -294,6 +300,20 @@ async function handleRpc(
       }
     }
     return { mode: 'embedded', ...semanticRuntime.status(), backfilled } satisfies RuntimePreparePayload;
+  }
+  if (method === 'settings_get') {
+    if (settingsManager === undefined) throw new Error('Settings manager is not available.');
+    return { settings: settingsManager.get() } satisfies SettingsPayload;
+  }
+  if (method === 'settings_save') {
+    if (settingsManager === undefined) throw new Error('Settings manager is not available.');
+    const input = payload as unknown as Partial<SettingsSaveQuery>;
+    const patch = input.patch as unknown;
+    // A malformed patch must fail before the manager writes anything.
+    if (patch === null || typeof patch !== 'object' || Array.isArray(patch)) {
+      throw new Error('Invalid settings patch: expected an object.');
+    }
+    return { settings: await settingsManager.update(patch as SettingsSaveQuery['patch']) } satisfies SettingsPayload;
   }
   return undefined;
 }

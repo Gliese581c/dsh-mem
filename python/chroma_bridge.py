@@ -3,8 +3,12 @@
 import json
 import os
 import sys
+from pathlib import Path
 
 USAGE = "usage: chroma_bridge.py <chroma_dir> <collection_name>\n"
+
+# chromadb 默认嵌入函数 ONNXMiniLM_L6_V2 的模型名，也是其缓存目录的最后一段
+MODEL_NAME = "all-MiniLM-L6-v2"
 
 
 def configure_stdio():
@@ -17,26 +21,31 @@ def configure_stdio():
 
 
 def configure_cache():
-    models_dir = os.environ.get("DSH_MEM_MODELS_DIR", "").strip()
-    if not models_dir:
+    # chromadb 把模型写死在 ~/.cache/chroma/onnx_models/<model>，运行时预置的缓存要指到这儿来
+    cache_dir = os.environ.get("DSH_MEM_CHROMA_CACHE_DIR", "").strip() or os.environ.get(
+        "DSH_MEM_MODELS_DIR", ""
+    ).strip()
+    if not cache_dir:
         return
-    os.makedirs(models_dir, exist_ok=True)
-    # 必须在 import chromadb 之前设置：sentence-transformers 在 import 时读这两个变量
-    os.environ["XDG_CACHE_HOME"] = models_dir
-    os.environ["HF_HOME"] = models_dir
-
-
-def build_embedding_function():
-    model = os.environ.get("DSH_MEM_CHROMA_MODEL", "").strip()
-    if not model:
-        return None
+    root = Path(cache_dir)
+    # 约定 cache_dir 是 chroma-cache/，其下 all-MiniLM-L6-v2/ 与 chromadb 的默认结构逐层一致；
+    # 调用方直接给模型目录（已含 onnx/）也认
+    model_dir = root if (root / "onnx").is_dir() else root / MODEL_NAME
     try:
-        from chromadb.utils.embedding_functions import SentenceTransformerEmbeddingFunction
+        from chromadb.utils.embedding_functions.onnx_mini_lm_l6_v2 import ONNXMiniLM_L6_V2
 
-        return SentenceTransformerEmbeddingFunction(model_name=model)
-    except Exception:
-        # 模型未随运行时打包或离线不可用时，退回 Chroma 默认嵌入函数而不是拒绝启动
-        return None
+        ONNXMiniLM_L6_V2.DOWNLOAD_PATH = model_dir
+    except Exception as exc:
+        # 未来版本换了类路径时不拒绝启动，退回 chromadb 自己的默认缓存位置
+        sys.stderr.write("chroma bridge: cannot redirect the model cache: %s\n" % (exc,))
+
+
+def warm_embedding_function(collection):
+    # 空集合上 query 可能直接返回空结果，所以直接调默认嵌入函数，把下载/加载/校验跑完
+    embed = getattr(collection, "_embedding_function", None)
+    if not callable(embed):
+        raise RuntimeError("collection has no embedding function to warm")
+    embed(["warmup"])
 
 
 def emit(payload):
@@ -49,6 +58,8 @@ def handle(collection, msg):
     request_id = msg.get("id")
 
     if op == "ping":
+        if msg.get("warm"):
+            warm_embedding_function(collection)
         return {"id": request_id, "ok": True}
 
     if op == "upsert":
@@ -95,10 +106,8 @@ def main(argv):
 
     os.makedirs(chroma_dir, exist_ok=True)
     client = chromadb.PersistentClient(path=chroma_dir)
-    collection = client.get_or_create_collection(
-        name=collection_name,
-        embedding_function=build_embedding_function(),
-    )
+    # 不传 embedding_function：完全用 chromadb 的默认 ONNX 机制，缓存位置由 configure_cache 定
+    collection = client.get_or_create_collection(name=collection_name)
 
     for line in sys.stdin:
         line = line.strip()

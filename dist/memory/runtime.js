@@ -1,13 +1,15 @@
 /** Provision the optional embedded runtime: locate, download, verify and unpack relocatable Python + Chroma. */
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync, } from 'node:fs';
+import { chmodSync, createReadStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync, } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { gunzipSync } from 'node:zlib';
+import { pipeline } from 'node:stream/promises';
+import { createGunzip } from 'node:zlib';
 const DEFAULT_MANIFEST_URL = 'https://github.com/Gliese581c/dsh-mem/releases/latest/download/runtime-manifest.json';
 const MANIFEST_TIMEOUT_MS = 30_000; // a small JSON file; a hung metadata fetch must not block forever
 const DOWNLOAD_TIMEOUT_MS = 600_000; // 10 min: large runtime over a slow link should fail, not hang
 const HEADER_SIZE = 512;
+const MAX_METADATA_BYTES = 1_048_576; // a PAX or GNU longname record is a path, so a megabyte is abuse
 export function createEmbeddedRuntimeManager(options) {
     const platformKey = `${process.platform}-${process.arch}`;
     const dataDir = resolve(options.dataDir);
@@ -30,7 +32,11 @@ export function createEmbeddedRuntimeManager(options) {
     }
     function makeReady(python, bridge) {
         ensureDirs();
-        return { python, bridge, chromaDir, modelsDir };
+        // CI archives ship a pre-baked embedding cache next to the runtime; otherwise models/ doubles as the cache.
+        const bakedCache = join(runtimeDir, 'chroma-cache');
+        const chromaCacheDir = isDirectory(bakedCache) ? bakedCache : modelsDir;
+        mkdirSync(chromaCacheDir, { recursive: true });
+        return { python, bridge, chromaDir, modelsDir, chromaCacheDir };
     }
     function adoptReady(python, bridge, version) {
         ready = makeReady(python, bridge);
@@ -125,7 +131,7 @@ export function createEmbeddedRuntimeManager(options) {
                 state = 'extracting';
                 extractDir = join(tmpDir, `extract-${Date.now()}-${process.pid}`);
                 mkdirSync(extractDir, { recursive: true });
-                extractTarGz(readFileSync(archive), extractDir);
+                await extractTarGzStream(archive, extractDir);
                 const extractedPython = containedPath(extractDir, asset.python);
                 if (!isFile(extractedPython))
                     throw new Error(`runtime archive has no python at ${asset.python}`);
@@ -183,22 +189,58 @@ export function createEmbeddedRuntimeManager(options) {
         writeFileSync(tmp, `${JSON.stringify(lock, null, 2)}\n`);
         renameSync(tmp, lockPath);
     }
+    /** Mirror first when the user configured one: waiting out a direct timeout is exactly what the mirror avoids. */
+    function candidateUrls(original) {
+        const mirror = options.mirrorUrl?.trim();
+        if (mirror === undefined || mirror === '')
+            return [original];
+        // Release proxies only rewrite GitHub URLs, so anything else goes direct.
+        if (!/^https?:\/\/(?:[^/]+\.)?github(?:usercontent)?\.com\//i.test(original))
+            return [original];
+        const proxied = mirror.includes('{url}')
+            ? mirror.replace('{url}', original)
+            : `${mirror.replace(/\/+$/, '')}/${original}`;
+        return proxied === original ? [original] : [proxied, original];
+    }
     async function fetchManifest() {
-        const response = await fetch(manifestUrl, { signal: AbortSignal.timeout(MANIFEST_TIMEOUT_MS) });
-        if (!response.ok)
-            throw new Error(`runtime manifest fetch failed: HTTP ${response.status}`);
-        const parsed = (await response.json());
-        if (typeof parsed.runtimeVersion !== 'string' || parsed.assets === null || typeof parsed.assets !== 'object') {
-            throw new Error('runtime manifest is malformed');
+        const failures = [];
+        for (const url of candidateUrls(manifestUrl)) {
+            try {
+                const response = await fetch(url, { signal: AbortSignal.timeout(MANIFEST_TIMEOUT_MS) });
+                if (!response.ok)
+                    throw new Error(`HTTP ${response.status}`);
+                const parsed = (await response.json());
+                if (typeof parsed.runtimeVersion !== 'string' || parsed.assets === null || typeof parsed.assets !== 'object') {
+                    throw new Error('runtime manifest is malformed');
+                }
+                return parsed;
+            }
+            catch (caught) {
+                failures.push(`${url}: ${describeError(caught)}`);
+            }
         }
-        return parsed;
+        throw new Error(`runtime manifest fetch failed (${failures.join('; ')})`);
     }
     async function download(asset, target) {
-        const response = await fetch(new URL(asset.url, manifestUrl), {
-            signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
-        });
+        // Resolve against the configured manifest URL, not a mirror, so the release path stays canonical.
+        const absolute = new URL(asset.url, manifestUrl).toString();
+        const failures = [];
+        for (const url of candidateUrls(absolute)) {
+            try {
+                await downloadArchive(url, asset, target);
+                return;
+            }
+            catch (caught) {
+                failures.push(`${url}: ${describeError(caught)}`);
+            }
+        }
+        throw new Error(`runtime download failed (${failures.join('; ')})`);
+    }
+    async function downloadArchive(url, asset, target) {
+        const response = await fetch(url, { signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) });
         if (!response.ok || response.body === null)
-            throw new Error(`runtime download failed: HTTP ${response.status}`);
+            throw new Error(`HTTP ${response.status}`);
+        // 'w' truncates whatever an earlier candidate left; runPrepare's finally removes the file either way.
         const handle = await open(target, 'w');
         const hash = createHash('sha256');
         let size = 0;
@@ -262,6 +304,14 @@ function validateAsset(asset) {
 function isFile(path) {
     try {
         return statSync(path).isFile();
+    }
+    catch {
+        return false;
+    }
+}
+function isDirectory(path) {
+    try {
+        return statSync(path).isDirectory();
     }
     catch {
         return false;
@@ -337,30 +387,105 @@ function parsePax(data) {
     return fields;
 }
 /**
+ * Pulls gunzip chunks on demand and never concatenates them, so a 350 MB tar no longer needs to fit in RAM.
+ * Only headers, metadata records and alignment bytes are buffered here; file bodies stream straight to disk.
+ */
+class TarReader {
+    chunks;
+    chunk = Buffer.alloc(0);
+    offset = 0;
+    constructor(source) {
+        this.chunks = source[Symbol.asyncIterator]();
+    }
+    /** Bytes available right now, waiting for a chunk when the current one is drained; empty at archive end. */
+    async peek() {
+        while (this.offset >= this.chunk.length) {
+            const step = await this.chunks.next();
+            if (step.done === true) {
+                this.chunk = Buffer.alloc(0);
+                this.offset = 0;
+                return this.chunk;
+            }
+            this.chunk = Buffer.isBuffer(step.value) ? step.value : Buffer.from(step.value);
+            this.offset = 0;
+        }
+        return this.chunk.subarray(this.offset);
+    }
+    /** Exactly `count` bytes, or null when the archive ends on a block boundary. */
+    async read(count) {
+        if (count === 0)
+            return Buffer.alloc(0);
+        const head = await this.peek();
+        if (head.length === 0)
+            return null;
+        if (head.length >= count) {
+            this.offset += count;
+            return head.subarray(0, count);
+        }
+        const out = Buffer.allocUnsafe(count);
+        head.copy(out);
+        this.offset += head.length;
+        let filled = head.length;
+        while (filled < count) {
+            const next = await this.peek();
+            if (next.length === 0)
+                throw new Error('truncated tar archive');
+            const take = Math.min(count - filled, next.length);
+            next.copy(out, filled, 0, take);
+            this.offset += take;
+            filled += take;
+        }
+        return out;
+    }
+    /** Up to `count` bytes, short at a chunk boundary; empty only at archive end. */
+    async readSome(count) {
+        const head = await this.peek();
+        if (head.length === 0)
+            return head;
+        const take = Math.min(count, head.length);
+        this.offset += take;
+        return take === head.length ? head : head.subarray(0, take);
+    }
+    async skip(count) {
+        let remaining = count;
+        while (remaining > 0) {
+            const head = await this.peek();
+            if (head.length === 0)
+                throw new Error('truncated tar archive');
+            const take = Math.min(remaining, head.length);
+            this.offset += take;
+            remaining -= take;
+        }
+    }
+}
+/**
  * POSIX ustar reader with GNU longname and PAX support. Site-packages paths routinely exceed the
  * 100-byte name field, so dropping PAX would silently truncate chromadb into the wrong directory.
- * shortcut: the whole gzip sits in memory; stream `createGunzip` if runtimes outgrow available RAM.
  */
-function extractTarGz(archive, dest) {
-    const tar = gunzipSync(archive);
-    let offset = 0;
+async function extractTarGzStream(archive, dest) {
+    // pipeline closes both streams (and their fds) before returning, so the caller can delete the archive on Windows.
+    await pipeline(createReadStream(archive), createGunzip(), async (source) => {
+        await extractEntries(new TarReader(source), dest);
+    });
+}
+async function extractEntries(reader, dest) {
     let pendingName;
     let pendingLink;
     let nextPax = {};
     let globalPax = {};
-    while (offset + HEADER_SIZE <= tar.length) {
-        const header = tar.subarray(offset, offset + HEADER_SIZE);
-        if (header.every((byte) => byte === 0))
+    for (;;) {
+        const header = await reader.read(HEADER_SIZE);
+        if (header === null || header.every((byte) => byte === 0))
             break;
         const type = header.toString('latin1', 156, 157);
         const baseSize = headerNumber(header, 124, 12);
         if (type === 'x' || type === 'g' || type === 'L' || type === 'K') {
-            const dataStart = offset + HEADER_SIZE;
-            const dataEnd = dataStart + baseSize;
-            if (dataEnd > tar.length)
+            if (baseSize > MAX_METADATA_BYTES)
+                throw new Error(`tar metadata entry too large: ${baseSize}`);
+            const data = await reader.read(baseSize);
+            if (data === null)
                 throw new Error('truncated tar metadata entry');
-            const data = tar.subarray(dataStart, dataEnd);
-            offset = dataStart + Math.ceil(baseSize / HEADER_SIZE) * HEADER_SIZE;
+            await reader.skip(Math.ceil(baseSize / HEADER_SIZE) * HEADER_SIZE - baseSize);
             if (type === 'x')
                 nextPax = parsePax(data);
             else if (type === 'g')
@@ -376,35 +501,49 @@ function extractTarGz(archive, dest) {
         const size = pax.size !== undefined ? Number(pax.size) : baseSize;
         if (!Number.isInteger(size) || size < 0)
             throw new Error(`invalid tar entry size: ${pax.size}`);
-        const dataStart = offset + HEADER_SIZE;
-        const dataEnd = dataStart + size;
-        if (dataEnd > tar.length)
-            throw new Error('truncated tar entry');
-        const data = tar.subarray(dataStart, dataEnd);
-        offset = dataStart + Math.ceil(size / HEADER_SIZE) * HEADER_SIZE;
+        const block = Math.ceil(size / HEADER_SIZE) * HEADER_SIZE;
         const name = pendingName ?? pax.path ?? headerName(header);
         pendingName = undefined;
         const link = pendingLink ?? pax.linkpath ?? headerField(header, 157, 100);
         pendingLink = undefined;
         if (type === '5') {
             mkdirSync(containedPath(dest, name), { recursive: true });
+            await reader.skip(block);
         }
         else if (type === '0' || type === '') {
             const target = containedPath(dest, name);
             mkdirSync(dirname(target), { recursive: true });
-            writeFileSync(target, data);
+            const handle = await open(target, 'w');
+            try {
+                let remaining = size;
+                while (remaining > 0) {
+                    const chunk = await reader.readSome(remaining);
+                    if (chunk.length === 0)
+                        throw new Error('truncated tar entry');
+                    await handle.write(chunk);
+                    remaining -= chunk.length;
+                }
+            }
+            finally {
+                await handle.close();
+            }
             const mode = headerNumber(header, 100, 8) & 0o777;
             if (mode !== 0)
                 chmodSync(target, mode);
+            await reader.skip(block - size);
         }
         else if (type === '2') {
             const target = containedPath(dest, name);
             const relativeLink = containedLink(dest, target, link);
             mkdirSync(dirname(target), { recursive: true });
             symlinkSync(relativeLink, target);
+            await reader.skip(block);
         }
         else {
             throw new Error(`unsupported tar entry type: ${type === '' ? '(empty)' : type}`);
         }
     }
+}
+function describeError(caught) {
+    return caught instanceof Error ? caught.message : String(caught);
 }

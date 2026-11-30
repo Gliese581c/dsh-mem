@@ -31,7 +31,8 @@ export function createMemoryTools(
   chroma: SemanticIndex,
   query?: SessionQueryLike,
   recallOptions?: RecallOptions,
-  captureMode?: CaptureMode,
+  // A getter keeps a settings-panel switch visible to `mem_backfill` without re-registering tools.
+  captureMode?: CaptureMode | (() => CaptureMode),
 ): ToolDefinition[] {
   return [
     {
@@ -310,7 +311,7 @@ export function createMemoryTools(
           limit: Number(input.limit) || 50,
           project: typeof input.project === 'string' && input.project !== '' ? input.project : undefined,
           chroma,
-          captureMode,
+          captureMode: typeof captureMode === 'function' ? captureMode() : captureMode,
         });
         return {
           ...result,

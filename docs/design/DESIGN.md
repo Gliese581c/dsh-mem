@@ -55,7 +55,9 @@ DSH 的会话日志是唯一事实来源。本插件不移植 claude-mem 的 wor
 - 可移植导入导出（`exportBundle` / `importBundle`）：在单一事务内导入 `version: 1` JSON 包，按 `(project, sessionId, turn, title)`、无 `sessionId` 的 `auto` 行按 `(project, turn, title, createdAt)`、以及 `agent` 笔记 `exactTitleMatch` 自动跳过重复记录；导入内容同样过 `clean()`（含自动脱敏），`null` 时间戳回退到当前时间，返回值带 `importedIds`，超出 `maxRecords` 被裁剪的 id 会从该列表里剔除。
 - 超过 `maxRecords` 就从最旧的行开始删。
 - Chroma 是可选第二后端，由 `chromaMode` 三态选择：`off`（默认，纯关键词）、`http`（`chromaUrl` 指向外部 Chroma 服务）、`embedded`（本地运行时）。`http` 适配器惰性 `import('chromadb')`，heartbeat 1.5 s 超时、结果缓存 60 s，任何失败都退化为纯关键词。
-- `embedded` 后端：`runtime.ts` 负责取运行时——读 `runtime.lock.json` 命中即复用；否则拉 `runtime-manifest.json`（默认本仓库 release 的最新清单）→ 按 `${platform}-${arch}` 取资产 → 下载 → 校验 `sha256`/`size` → 内置 POSIX ustar 解包（支持 PAX 与 GNU longname，逐条拒绝绝对路径、`..` 逃逸与出界符号链接）→ 换入 `runtime/`（旧的先改名为 `runtime.old`，失败回滚）→ 写锁。`pythonPath` 可直通本机解释器跳过下载。`embedded-chroma.ts` 用 `ctx.subprocess` 以 `argv = [python, '-u', bridge, chromaDir, collection]` 起桥，`stdio: stdin/stdout pipe`，每行一个 `{id, op, ...}` JSON 请求（`upsert` / `query` / `delete` / `close`），`HF_ENDPOINT` 与 `DSH_MEM_MODELS_DIR` 经环境变量转给 Python；冷启动 20 s、热请求 8 s 超时，空闲 `chromaIdleTimeoutMs`（默认 5 分钟）后 `terminate()` 回收，下次请求自动重启。没有 subprocess 服务时只 warn 一次并保持关键词检索。
+- `embedded` 后端：`runtime.ts` 负责取运行时——读 `runtime.lock.json` 命中即复用；否则拉 `runtime-manifest.json`（默认本仓库 release 的最新清单）→ 按 `${platform}-${arch}` 取资产 → 下载 → 校验 `sha256`/`size` → 内置 POSIX ustar **流式**解包（`createReadStream → createGunzip → TarReader`，只缓存 header 与元数据，350 MB 的 tar 不必进内存；支持 PAX 与 GNU longname，逐条拒绝绝对路径、`..` 逃逸与出界符号链接）→ 换入 `runtime/`（旧的先改名为 `runtime.old`，失败回滚）→ 写锁。配置 `runtimeMirror` 时，GitHub 的清单与归档 URL 先按「前缀 + 原 URL」或 `{url}` 模板改写成镜像候选，失败再回退直连（非 GitHub URL 不代理）；`pythonPath` 可直通本机解释器跳过下载。CI 归档可能带 `chroma-cache/all-MiniLM-L6-v2/`（`build-runtime.mjs` 用默认嵌入函数预热并删掉 `onnx.tar.gz`），`makeReady` 检测到就把 `chromaCacheDir` 指到 `runtime/chroma-cache`，否则退回 `models/`。`embedded-chroma.ts` 用 `ctx.subprocess` 以 `argv = [python, '-u', bridge, chromaDir, collection]` 起桥，`stdio: stdin/stdout pipe`，每行一个 `{id, op, ...}` JSON 请求（`ping` / `upsert` / `query` / `delete` / `close`），`HF_ENDPOINT`、`DSH_MEM_MODELS_DIR` 与 `DSH_MEM_CHROMA_CACHE_DIR` 经环境变量转给 Python；`available()` 必须收到真实 `ping` 回包，`prepare()` 在运行时就绪后再发 `ping { warm: true }` 强制导入 `chromadb` 并加载嵌入模型（180 秒），失败即 `false`。冷启动 45 秒、热请求 8 秒超时，空闲 `chromaIdleTimeoutMs`（默认 5 分钟）后 `terminate()` 回收，下次请求自动重启。没有 subprocess 服务时只 warn 一次并保持关键词检索。
+- 视图设置走 `memory/settings.ts`：`settings.json` 用 `tmp + rename` 原子写入，启动时 `loadSettingsOverrides` 合并到 config 之上（坏 JSON / 错类型只丢那一项）。`plugin.ts` 的 `settingsManager.update` 先归一化并落盘，再让内存设置生效：`redact` 直接改全局开关，`recall` / `captureMode` / `semanticInject` 由 getter 在下次读取时生效（`mem_backfill` 也通过 getter 拿到最新 `captureMode`），`chromaMode` / `chromaUrl` / `runtimeMirror` 变化则串行 `switchBackend`：先 `close()` 旧嵌入式桥再重建，避免两个 Python 子进程抢同一数据目录。
+- 每轮语义预取（`semanticInject: true`）：`capture` 在 `user/message` 回调里用当轮提问查 Chroma（最多 3 条，带项目与 `recallRecencyDays` 窗口），命中 id 按 Session 暂存；下一次 `systemPrompt.context` 渲染时作为 `semanticIds` 传入 `recallBlockFor`，过滤跨项目 / 当前会话 / 窗口外 id 后以 `6 / (1 + rank)` 加权并入候选池，仍受 1200 字符上限约束。查询失败只清空该 Session 的 ids，不影响采集。
 - 两个后端共用同一份文档形态：`formatSemanticDocument` 依次拼 `title` / `text` / `facts` / `files`（各 8000 字符截断），让结论性事实与文件路径也进嵌入，而不只是标题和散文。查询侧的 `where`（`project` / `kind $in` / `createdAt $gte|$lte`）与「distance → `1 - distance` 的高分优先 score」在两条路径上一致。
 
 ## 生命周期
@@ -63,10 +65,10 @@ DSH 的会话日志是唯一事实来源。本插件不移植 claude-mem 的 wor
 1. 采集：订阅 `session/event` 的事件，按轮次累积，`turn/end` 时按 `captureMode` 折叠成一条记录。
 2. 蒸馏：剥离私有段与自动脱敏、确定性抽取、判定 `kind`、截断，写入 SQLite，并刷新该会话的四段式摘要（无模型调用）；同时记下用户提问与 `todo_write` 的待办状态。
    可选观察者：`observer: true` 时每会话 60 s 冷却窗口内首次立即调用模型（输出 ≤400 字符）替摘要里的 `did`/`learned`；冷却期内再次触发时改为**尾随防抖**排队等待（不丢弃最近一轮），在 `session/end` 时通过 `flushObserver` 立即冲刷，插件卸载时 `stopObservers` 清理全部定时器。
-3. 召回：`ctx.systemPrompt.context` 每轮渲染「上次会话摘要（request / did / learned / next）+ 价值排序的精选记录（带 id 与 `(~N tok)` 估算）」，上限 1200 字符；跳过 subagent 会话，只取**其他会话**在同目录的记录，避免自我复述。排序从最近 40 条候选中按 `(KIND_WEIGHT + AGENT_BONUS) * (0.4 + 0.6 / (1 + ageDays / 7))` 打分（`decision: 3.0`、`bugfix: 2.5`、`feature: 1.5`、`refactor: 1.3`、`discovery: 1.1`、`change: 1.0`，`agent` 来源 `+1.5`），受 `recallLimit`（1–10，默认 3）与 `recallRecencyDays` 约束。
+3. 召回：`ctx.systemPrompt.context` 每轮渲染「上次会话摘要（request / did / learned / next）+ 价值排序的精选记录（带 id 与 `(~N tok)` 估算）」，上限 1200 字符；跳过 subagent 会话，只取**其他会话**在同目录的记录，避免自我复述。排序从最近 40 条候选中按 `(KIND_WEIGHT + AGENT_BONUS) * (0.4 + 0.6 / (1 + ageDays / 7))` 打分（`decision: 3.0`、`bugfix: 2.5`、`feature: 1.5`、`refactor: 1.3`、`discovery: 1.1`、`change: 1.0`，`agent` 来源 `+1.5`），受 `recallLimit`（1–10，默认 3）与 `recallRecencyDays` 约束；`recall` 关闭时注入块为空。`semanticInject` 开启时，上一轮提问预取的语义命中按 rank 加权（`6 / (1 + index)`）并入同一候选池，跨项目 / 当前会话 / 窗口外的 id 先被过滤，1200 字符上限不变。
 4. 展示：`conversation.view` 标签页经 `/dsh-mem` 路由读写记录、文件统计与导入导出，并能预览注入块、编辑、合并重复。
 5. 回填：`mem_backfill` 通过 `ctx.sessionQuery` 重放尚未索引的持久会话（最新优先、有界、可跳过），保留原始时间戳并同步写入 Chroma。
-6. 语义准备（仅 `embedded`）：工具栏「启用语义」→ `runtime_prepare` → 下载/校验/解包运行时 → 把已有观测按 100 条一批补进向量库 → 返回 `{ mode: 'embedded', state, backfilled }`，视图提示「已同步 N 条语义索引」。之后桥在首次检索时启动，空闲后回收。
+6. 语义准备（仅 `embedded`）：工具栏「启用语义」→ `runtime_prepare` → 下载/校验/流式解包运行时（镜像优先、失败回退直连）→ `ping { warm: true }` 预热 `chromadb` 与默认嵌入模型（180 秒）→ 把已有观测按 100 条一批补进向量库 → 返回 `{ mode: 'embedded', state, backfilled }`，视图提示「已同步 N 条语义索引」。之后桥在首次检索时启动（冷启动 45 秒），空闲后回收。
 
 静态使用说明走 `ctx.systemPrompt.section`，不占动态预算。
 
@@ -85,20 +87,20 @@ DSH 的会话日志是唯一事实来源。本插件不移植 claude-mem 的 wor
 
 `conversation.view` 标签：id `memory`，order 15，label 走 `ctx.locale.bind('dsh-mem')`。
 
-布局按 `docs/design/memory-ui.fig`（A 会话 / B 详情抽屉 / C 时间线 / D 状态与交互）实现，并补齐了文件视图与导入导出：
+布局按 `docs/design/memory-ui.fig`（A 会话 / B 详情抽屉 / C 时间线 / D 状态与交互）实现，并补齐了文件视图、导出/导入、历史补全与实时设置：
 
 - 左栏 200px：`时间线` / `会话` / `文件` 切换、近 30 天柱状条（`stats.days`）、会话切换（`本会话` 默认 / `全部会话` / 最近会话，`sessions` 路由带记录数）。`本会话` 取视图的 `sessionId` 属性，属性缺失时回退到 `useSession` 快照的 id；再拿不到就不显示这一项。
-- 主区头部：记录/文件总数、7/30/90 天范围、搜索（200ms 防抖）、`筛选` 弹层（按 kind 计数多选 + 项目 + 清除）、`预览` 注入、`导出`（下载 `dsh-mem-export.json`）、`导入`（选择 JSON 文件导入）、`合并重复`；`chromaMode: 'embedded'` 时最右多一个语义按钮（`启用语义` → `准备语义中…` → 就绪后变 `语义就绪` 标记，失败变 `重试语义`，`http` / `off` 不显示），状态来自 `runtime_status`、动作走 `runtime_prepare`。
+- 主区头部：记录/文件总数、7/30/90 天范围、搜索（200ms 防抖）、`筛选` 弹层（按 kind 计数多选 + 项目 + 清除）、`预览` 注入、`合并重复`；`chromaMode: 'embedded'` 时最右多一个语义按钮（`启用语义` → `准备语义中…` → 就绪后变 `语义就绪` 标记，失败变 `重试语义`，`http` / `off` 不显示），状态来自 `runtime_status`、动作走 `runtime_prepare`。再往右是「⚙ 设置」弹层：快速操作（导出 `dsh-mem-export.json` / 导入 JSON / 补全历史）与插件配置（`recall` / `redact` / `observer` / `semanticInject` 开关，`captureMode` / `chromaMode` 下拉，`recallLimit` 与回溯天数，`http` 显示 Chroma 地址、`embedded` 显示镜像前缀），`保存设置` 走 `settings_save` 写盘并立即生效。
 - 会话视图：按 `sessionId` 聚合成卡片（最新标题、`N 条记录 · M 个文件`、主 kind 色点、hover 露出的「打开原会话 →」），按天分组。
 - 时间线视图：按天分组 + 左列时间 + `kind · N 条记录`。
 - 文件视图：按归一化路径聚合写入/读取次数（`写 W · 读 R`）、最后时间、最近关联记录标题；随范围 / 搜索 / `筛选` / 会话切换联动（请求带 `dateStart`、`kind`、`sessionId`，一次 100 条）；「筛选记录」把路径填入搜索框并切回会话列表，点击卡片可打开最近关联记录的详情抽屉。
-- 详情抽屉 360px / 300ms 滑入：正文三行折叠、文件、可折叠的命令与同会话前后记录、编辑、两步删除、打开原会话、复制 id；`Esc` 关闭。
+- 详情抽屉 360px / 300ms 滑入：正文三行折叠、`facts`（要点列表）、文件、可折叠的 `reads`、可折叠的命令与同会话前后记录、编辑、两步删除、`打开原会话 →`、复制 id；`Esc` 关闭。同会话记录的 `打开原会话 →` 用 `openView('trajectory' | 'chat', turn)` 跳到对应轮次，跨会话记录则把列表范围切到该会话并选中最新行。
 - 状态：行 default/hover/selected、空态、无匹配、Host 不可用错误条（保留上次结果 + 重试）；键盘 `↑↓` / `Enter` / `Esc` / `/`。
 - 输入框：进入本视图时接管 `conversation.composer` chain 槽为空渲染，离开即释放；别的视图的输入框不受影响。
 
 颜色只用 `--dsw-alias-*` 主题令牌，不写字面色值。
 
-设计稿与渲染：`docs/design/memory-ui.fig`、`board.png`、`frame-a..d.png`、`memory-ui.html`；设计稿中的「文件」视图已通过 `/dsh-mem` `files` 接口实现，但针对单文件的系统级「在文件中显示」动作仍未接入宿主文件定位接口。
+设计稿与渲染：`docs/design/memory-ui.fig`、`board.png`、`frame-a..d.png`、`memory-ui.html`。A–D 帧仍是布局基准；抽屉后来补了 `facts` 与可折叠 `reads`，工具栏把导出 / 导入 / 补全历史与实时配置收进「⚙ 设置」弹层，这两处是设计稿之后的增量，`.fig` 尚未重画。设计稿中的「文件」视图已通过 `/dsh-mem` `files` 接口实现，但针对单文件的系统级「在文件中显示」动作仍未接入宿主文件定位接口。
 
 ### UI 设计稿
 
@@ -129,8 +131,8 @@ DSH 的会话日志是唯一事实来源。本插件不移植 claude-mem 的 wor
 - `ctx.sessionQuery`：回填时重放持久会话。
 - `ctx.llm` + `ctx.agentDefaultModel`：观察者的带防抖模型调用（默认关闭）。
 - `ctx.skills.register`：`mem-search` 技能。
-- `ctx.webServer.register({ kind: 'prefix', path: '/dsh-mem' })`：Host 视图 RPC 接口，方法 `records` / `detail` / `stats` / `sessions` / `delete` / `update` / `preview` / `duplicates` / `merge` / `backfill` / `files` / `export` / `import` / `runtime_status` / `runtime_prepare`；缺 `ctx.connection`（或 `requestRejection`）时 fail-closed 回 `403`，请求体超过 16 MiB 回 `413`，未知方法回 `404` + JSON 错误封套。`runtime_prepare` 只在 `mode === 'embedded'` 时工作（`http` / `off` 回错误），成功后按 100 条一批 upsert 已有观测并返回 `backfilled`；`runtime_status` 在没接后端时回 `{ mode: 'off', state: 'unprepared' }`。
-- `ctx.subprocess`（可选服务，经 `ctx.get('subprocess')` 取）：`embedded` 后端用它起并持有 Python 桥；缺这个服务时只 warn 一次，语义检索保持关闭。
+- `ctx.webServer.register({ kind: 'prefix', path: '/dsh-mem' })`：Host 视图 RPC 接口，方法 `records` / `detail` / `stats` / `sessions` / `delete` / `update` / `preview` / `duplicates` / `merge` / `backfill` / `files` / `export` / `import` / `runtime_status` / `runtime_prepare` / `settings_get` / `settings_save`；缺 `ctx.connection`（或 `requestRejection`）时 fail-closed 回 `403`，请求体超过 16 MiB 回 `413`，未知方法回 `404` + JSON 错误封套。`runtime_prepare` 只在 `mode === 'embedded'` 时工作（`http` / `off` 回错误），成功后按 100 条一批 upsert 已有观测并返回 `backfilled`；`runtime_status` 在没接后端时回 `{ mode: 'off', state: 'unprepared' }`；`settings_save` 只接受对象 patch，经 `settingsManager.update` 归一化、落盘后才返回新值。
+- `ctx.subprocess`（可选服务，经 `ctx.get('subprocess')` 取）：`embedded` 后端用它起并持有 Python 桥，转发 `HF_ENDPOINT` / `DSH_MEM_MODELS_DIR` / `DSH_MEM_CHROMA_CACHE_DIR`；缺这个服务时只 warn 一次，语义检索保持关闭。
 - `ctx.connection.requestRejection`：Host / Origin 围栏。
 - `ctx.connection.rpc.call('/dsh-mem', method, payload)`：浏览器侧调用。
 - `ctx.slots.register` / `ctx.locale`：视图注册与文案。
@@ -144,7 +146,8 @@ DSH 的会话日志是唯一事实来源。本插件不移植 claude-mem 的 wor
 - SQLite 是单文件 + WAL，第二个进程同时写会退化为一方失败；本插件假定同一进程独占。
 - FTS5 trigram 对 2 字符查询无能（退回 `LIKE` 全表扫），记录量很大时会慢。
 - Chroma 适配器验证过「不可用时安静退化」与元数据/越界过滤逻辑，但尚未对着真实外部 Chroma 服务端做端到端集成测试；Chroma JS 客户端默认依赖服务端或本地嵌入配置，服务端未配嵌入函数时语义召回会返回空。
-- 嵌入式运行时只到「线路级」验证：`tests/smoke.mjs` 用本地构造的 ustar `tar.gz` + stub `fetch` 覆盖下载/`sha256`/解包/PAX 与 GNU 长名/路径逃逸拒绝/锁复用/`pythonPath` 直通，用 mock `subprocess` 覆盖 ndjson 请求、`where`、`distance → score`、空闲回收与 `close`；**CI 预打包的真实 Python + `chromadb` 尚未在本仓库自检里真正跑过**，首次真机准备仍可能卡在解释器缺陷或模型下载上。运行时占几十 MB 磁盘与一次下载流量；无网络时准备失败但关键词检索不受影响。
+- 嵌入式运行时只到「线路级」验证：`tests/smoke.mjs` 用本地构造的 ustar `tar.gz` + stub `fetch` 覆盖下载/`sha256`/流式解包/PAX 与 GNU 长名/路径逃逸拒绝/锁复用/`pythonPath` 直通、镜像优先且 503 回退直连、归档有无 `chroma-cache/` 两种 `chromaCacheDir`，用 mock `subprocess` 覆盖 ndjson 请求、`where`、`distance → score`、`ping` 失败/无应答时 `available()` 为 false、`ping { warm: true }` 失败时 `prepare()` 为 false、空闲回收与 `close`；**CI 预打包的真实 Python + `chromadb` 尚未在本仓库自检里真正跑过**，首次真机准备仍可能卡在解释器缺陷或模型下载上。运行时占几十 MB 磁盘与一次下载流量；无网络时准备失败但关键词检索不受影响。
+- 设置热切换有覆盖：`settings.json` 原子写/坏 JSON 兜底、越界值钳位、`redact` / `recall` / `captureMode` / `chromaMode` 的实时生效都在自检里跑过；`semanticInject` 用 mock 桥验证「提问预取 → 下一轮注入命中」，未对真实嵌入模型做端到端语义质量评估。
 - 召回依赖 assembly 提供 agent：取不到 agent 会话时注入不生效，只留一条 warn。
 - 摘要没有模型参与：四段内容只是对已有记录的规则折叠，读起来会偏干；质量要靠可选观察者，而不是把规则写复杂。
 - 去重分两层：Tier-0（归一化标题 + 标识符一致）自动合并；Tier-1（IDF 余弦 ≥0.80 且无 IDF 否决）只列成待审候选，不静默合并——冷启动期（项目 <10 条）Tier-1 关闭。

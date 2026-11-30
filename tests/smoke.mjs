@@ -13,6 +13,7 @@ import { createSemanticIndex } from '../dist/memory/semantic-index.js';
 import { openMemoryStore } from '../dist/memory/store.js';
 import { createMemoryTools } from '../dist/memory/tools.js';
 import { registerViewApi } from '../dist/memory/api.js';
+import { loadSettingsOverrides, saveSettingsOverrides } from '../dist/memory/settings.js';
 import { backfillSessions } from '../dist/session/backfill.js';
 import { capture } from '../dist/session/capture.js';
 import { observeTurn, flushObserver, stopObservers } from '../dist/session/observer.js';
@@ -1430,6 +1431,10 @@ try {
     lock.runtimeVersion === '0.4.0-test' && lock.sha256 === goodManifest.assets[PLATFORM_KEY].sha256 && lock.python === provisioned.python,
     'runtime.lock.json records the verified runtime',
   );
+  assert(
+    provisioned.chromaCacheDir === join(downloadDir, 'models'),
+    'without a baked chroma-cache the model cache falls back to models/',
+  );
   assert(!existsSync(join(downloadDir, 'tmp')), 'a successful prepare leaves no temp files behind');
   assert(
     readFileSync(join(downloadDir, 'runtime', 'python', 'Lib', 'site-packages', 'deep'.repeat(30), 'module.py'), 'utf8') === 'pax payload',
@@ -1441,6 +1446,72 @@ try {
   );
 } finally {
   downloadFetch.restore();
+}
+
+// A CI archive may ship chroma-cache/ next to the runtime: the bridge must use that cache, not models/.
+const cacheDir = join(home, 'runtime-cache');
+const cachedArchive = gzipSync(
+  Buffer.concat([
+    ...tarBlock('python/', '', '5'),
+    ...tarBlock('python/bin/', '', '5'),
+    ...tarBlock('python/bin/python3', '#!/bin/sh\nexit 1\n', '0', 0o755),
+    ...tarBlock('chroma_bridge.py', '# stub bridge\n'),
+    ...tarBlock('chroma-cache/', '', '5'),
+    ...tarBlock('chroma-cache/all-MiniLM-L6-v2/', '', '5'),
+    ...tarBlock('chroma-cache/all-MiniLM-L6-v2/model.onnx', 'onnx payload'),
+    Buffer.alloc(1024),
+  ]),
+);
+const cacheFetch = installFetch(runtimeFetch(runtimeManifest(cachedArchive), cachedArchive));
+try {
+  const manager = createEmbeddedRuntimeManager({
+    dataDir: cacheDir,
+    manifestUrl: 'https://stub.test/runtime-manifest.json',
+    bridgeFallbackPath: join(cacheDir, 'missing-bridge.py'),
+  });
+  const provisioned = await manager.prepare();
+  assert(
+    provisioned.chromaCacheDir === join(cacheDir, 'runtime', 'chroma-cache') &&
+      existsSync(join(provisioned.chromaCacheDir, 'all-MiniLM-L6-v2', 'model.onnx')),
+    'a baked chroma-cache/ in the archive becomes chromaCacheDir',
+  );
+} finally {
+  cacheFetch.restore();
+}
+
+// A configured mirror is tried first for the manifest and the asset; a 503 falls back to direct GitHub.
+const mirrorDir = join(home, 'runtime-mirror');
+const mirrorArchive = makeRuntimeArchive();
+const mirrorManifest = runtimeManifest(mirrorArchive);
+const GITHUB_MANIFEST = 'https://github.com/Gliese581c/dsh-mem/releases/latest/download/runtime-manifest.json';
+const GITHUB_ASSET = 'https://github.com/Gliese581c/dsh-mem/releases/latest/download/runtime.tar.gz';
+const MIRROR = 'https://mirror.test/';
+const mirrorSeen = [];
+const mirrorFetch = installFetch((url) => {
+  mirrorSeen.push(url);
+  // The mirror forwards to GitHub but answers 503: only the direct candidate can succeed.
+  if (url.startsWith(MIRROR)) return { ok: false, status: 503, json: async () => ({}) };
+  return runtimeFetch(mirrorManifest, mirrorArchive)(url);
+});
+try {
+  const manager = createEmbeddedRuntimeManager({
+    dataDir: mirrorDir,
+    manifestUrl: GITHUB_MANIFEST,
+    mirrorUrl: MIRROR,
+    bridgeFallbackPath: join(mirrorDir, 'missing-bridge.py'),
+  });
+  const provisioned = await manager.prepare();
+  assert(
+    manager.status().state === 'ready' && existsSync(provisioned.python),
+    'a 503ing mirror falls back to direct GitHub and still reaches ready',
+  );
+  assert(
+    mirrorSeen.join(',') ===
+      [`${MIRROR}${GITHUB_MANIFEST}`, GITHUB_MANIFEST, `${MIRROR}${GITHUB_ASSET}`, GITHUB_ASSET].join(','),
+    'manifest and asset both try the mirror before the direct GitHub URL',
+  );
+} finally {
+  mirrorFetch.restore();
 }
 
 const reuseFetch = installFetch(() => {
@@ -1607,6 +1678,7 @@ const embeddedReady = {
   bridge: join(home, 'runtime-python', 'chroma_bridge.py'),
   chromaDir: join(home, 'runtime-python', 'chroma'),
   modelsDir: join(home, 'runtime-python', 'models'),
+  chromaCacheDir: join(home, 'runtime-python', 'chroma-cache'),
 };
 const readyRuntime = {
   hfEndpoint: 'https://hf.example',
@@ -1673,8 +1745,9 @@ assert(
     spawnOptions.argv[2] === embeddedReady.bridge &&
     spawnOptions.argv[3] === embeddedReady.chromaDir &&
     spawnOptions.env.HF_ENDPOINT === 'https://hf.example' &&
-    spawnOptions.env.DSH_MEM_MODELS_DIR === embeddedReady.modelsDir,
-  'the bridge spawn forwards the interpreter, models dir and HF mirror',
+    spawnOptions.env.DSH_MEM_MODELS_DIR === embeddedReady.modelsDir &&
+    spawnOptions.env.DSH_MEM_CHROMA_CACHE_DIR === embeddedReady.chromaCacheDir,
+  'the bridge spawn forwards the interpreter, models dir, model cache and HF mirror',
 );
 const hits = await index.query('语义查询', { project: 'p', kinds: ['decision'], from: 10, to: 99, limit: 2 });
 assert(
@@ -1705,6 +1778,62 @@ const errorBridge = makeBridge((message) => ({ id: message.id, ok: false, error:
 const errorIndex = createEmbeddedSemanticIndex({ runtime: readyRuntime, spawnFallback: errorBridge.channel, idleTimeoutMs: 60_000 });
 assert((await errorIndex.upsert([embedRecord])) === false, 'a bridge error makes upsert report false');
 await errorIndex.close();
+
+// available() must be a real round trip: a spawned child that rejects its ping is still unavailable.
+const pingFailBridge = makeBridge((message) => ({ id: message.id, ok: false, error: 'chromadb import failed' }));
+const pingFailIndex = createEmbeddedSemanticIndex({
+  runtime: readyRuntime,
+  spawnFallback: pingFailBridge.channel,
+  idleTimeoutMs: 60_000,
+  logger: { warn() {} },
+});
+assert((await pingFailIndex.available()) === false, 'available() is false when the bridge rejects its ping');
+assert(
+  pingFailBridge.spawns.length === 1 && pingFailBridge.requests.some((request) => request.op === 'ping'),
+  'available() spawns the bridge and sends a ping instead of trusting the child handle',
+);
+await pingFailIndex.close();
+
+// A wedged bridge never answers; the process exiting unblocks available() here (the real cold budget is
+// 45 s, too long for a self-check, so this stands in for the timeout branch).
+const silentBridge = makeBridge((message) => (message.op === 'ping' ? undefined : { id: message.id, ok: true }));
+const silentChannel = {
+  ...silentBridge.channel,
+  spawn(options) {
+    const child = silentBridge.channel.spawn(options);
+    setImmediate(() => child.terminate());
+    return child;
+  },
+};
+const silentIndex = createEmbeddedSemanticIndex({ runtime: readyRuntime, spawnFallback: silentChannel, idleTimeoutMs: 60_000 });
+const silentStarted = Date.now();
+assert(
+  (await silentIndex.available()) === false && Date.now() - silentStarted < 3_000,
+  'an unanswered ping reports unavailable without waiting the cold timeout',
+);
+await silentIndex.close();
+
+// prepare() must warm the embedding model, so a failed warm ping is a failed prepare.
+const warmBridge = makeBridge();
+const warmIndex = createEmbeddedSemanticIndex({ runtime: readyRuntime, spawnFallback: warmBridge.channel, idleTimeoutMs: 60_000 });
+assert((await warmIndex.prepare()) === true, 'prepare succeeds when the warm ping succeeds');
+assert(
+  warmBridge.requests.some((request) => request.op === 'ping' && request.warm === true),
+  'prepare sends ping { warm: true } to force the chromadb import and model load',
+);
+await warmIndex.close();
+
+const warmFailBridge = makeBridge((message) =>
+  message.op === 'ping' ? { id: message.id, ok: false, error: 'model download failed' } : { id: message.id, ok: true },
+);
+const warmFailIndex = createEmbeddedSemanticIndex({
+  runtime: readyRuntime,
+  spawnFallback: warmFailBridge.channel,
+  idleTimeoutMs: 60_000,
+  logger: { warn() {} },
+});
+assert((await warmFailIndex.prepare()) === false, 'prepare reports false when the warm ping fails');
+await warmFailIndex.close();
 
 const idleBridge = makeBridge();
 const idleIndex = createEmbeddedSemanticIndex({ runtime: readyRuntime, spawnFallback: idleBridge.channel, idleTimeoutMs: 60, logger: { warn() {} } });
@@ -1876,12 +2005,310 @@ try {
   runtimeApiStore.close();
 }
 
+// --- Persisted settings: atomic settings.json, range clamping, and live hot switching through /dsh-mem ---
+const settingsJsonDir = join(home, 'settings-json');
+const sampleSettings = {
+  recall: false,
+  captureMode: 'chill',
+  observer: true,
+  redact: false,
+  semanticInject: true,
+  recallLimit: 7,
+  recallRecencyDays: 14,
+  chromaMode: 'embedded',
+  chromaUrl: 'http://127.0.0.1:8000',
+  runtimeMirror: 'https://gh-proxy.example/',
+};
+saveSettingsOverrides(settingsJsonDir, sampleSettings);
+assert(
+  JSON.stringify(loadSettingsOverrides(settingsJsonDir)) === JSON.stringify(sampleSettings) &&
+    !existsSync(join(settingsJsonDir, 'settings.json.tmp')),
+  'saveSettingsOverrides writes settings.json atomically and loadSettingsOverrides reads it back',
+);
+saveSettingsOverrides(settingsJsonDir, { ...sampleSettings, recallLimit: 2 });
+assert(loadSettingsOverrides(settingsJsonDir).recallLimit === 2, 'a second save replaces settings.json in place');
+writeFileSync(join(settingsJsonDir, 'settings.json'), '{ broken json');
+assert(Object.keys(loadSettingsOverrides(settingsJsonDir)).length === 0, 'broken settings.json falls back to no overrides');
+writeFileSync(
+  join(settingsJsonDir, 'settings.json'),
+  JSON.stringify({ recallLimit: 'many', chromaMode: 'sideways', unknownKey: 1 }),
+);
+const droppedOverrides = loadSettingsOverrides(settingsJsonDir);
+assert(
+  droppedOverrides.recallLimit === undefined &&
+    droppedOverrides.chromaMode === undefined &&
+    droppedOverrides.unknownKey === undefined,
+  'ill-typed and unknown settings overrides are dropped',
+);
+
+const cmodeQuery = {
+  listSessions: async () => [
+    { header: { id: 's-cmode-normal', cwd: 'C:\\work\\cmode-normal', createdAt: 2_000_000 }, persisted: true },
+    { header: { id: 's-cmode-chill', cwd: 'C:\\work\\cmode-chill', createdAt: 1_000_000 }, persisted: true },
+  ],
+  // One read-only turn without intent or writes: normal keeps it, chill drops it.
+  observeSession: async () => ({
+    events: [
+      { type: 'turn/start', seq: 1, data: { turn: 1 } },
+      { type: 'tool/call', seq: 2, data: { name: 'read', arguments: JSON.stringify({ file_path: 'only-read.ts' }) } },
+      { type: 'turn/end', seq: 3, data: { turn: 1 } },
+    ],
+  }),
+};
+
+const settingsHome = join(home, 'settings-home');
+const previousSettingsHome = process.env.DSH_HOME;
+process.env.DSH_HOME = settingsHome;
+const settingsRoutes = [];
+const settingsTools = new Map();
+const settingsDisposers = [];
+let settingsRecall = null;
+try {
+  apply(
+    {
+      get: () => undefined,
+      on() {},
+      effect(fn) {
+        const dispose = fn();
+        if (typeof dispose === 'function') settingsDisposers.push(dispose);
+      },
+      logger: { warn() {} },
+      tools: { register(definition) { settingsTools.set(definition.name, definition); } },
+      skills: { register() {} },
+      systemPrompt: { section() {}, context(entry) { settingsRecall = entry.text; } },
+      webServer: { register(route) { settingsRoutes.push(route); } },
+      connection: { requestRejection: () => undefined },
+      sessionQuery: cmodeQuery,
+    },
+    {},
+  );
+  const settingsRpc = makeRpc(settingsRoutes[0].handler);
+
+  const defaults = await settingsRpc('settings_get', {});
+  assert(
+    defaults.result.ok === true &&
+      defaults.result.value.settings.captureMode === 'normal' &&
+      defaults.result.value.settings.chromaMode === 'off' &&
+      defaults.result.value.settings.recallLimit === 3 &&
+      defaults.result.value.settings.recall === true,
+    'settings_get returns the config defaults before any override',
+  );
+
+  const clamped = await settingsRpc('settings_save', { patch: { recallLimit: 99, recallRecencyDays: -5 } });
+  assert(
+    clamped.result.ok === true &&
+      clamped.result.value.settings.recallLimit === 10 &&
+      clamped.result.value.settings.recallRecencyDays === 0,
+    'settings_save clamps recallLimit 99->10 and recallRecencyDays -5->0',
+  );
+  const persistedSettings = JSON.parse(readFileSync(join(settingsHome, 'dsh-mem', 'settings.json'), 'utf8'));
+  assert(
+    persistedSettings.recallLimit === 10 && persistedSettings.recallRecencyDays === 0,
+    'settings_save persists the clamped values to $DSH_HOME/dsh-mem/settings.json',
+  );
+
+  await settingsRpc('settings_save', { patch: { redact: false } });
+  assert(clean('sk-1234567890abcdefghijklmnop') === 'sk-1234567890abcdefghijklmnop', 'settings_save redact:false disables redaction immediately');
+  await settingsRpc('settings_save', { patch: { redact: true } });
+  assert(
+    clean('sk-1234567890abcdefghijklmnop') === "<redacted type='openai_key'/>",
+    'settings_save redact:true re-enables redaction immediately',
+  );
+
+  const settingsSession = { id: 's-fresh', header: { cwd: 'C:\\work\\setproj' } };
+  const savedForRecall = await settingsTools.get('mem_save').execute(
+    { text: '设置面板可实时切换的召回记录', project: 'setproj' },
+    { agent: { session: { id: 's-store', header: { cwd: 'C:\\work\\setproj' } } } },
+  );
+  assert(
+    settingsRecall({ agent: { session: settingsSession } }).includes(`#${savedForRecall.items[0].id}`),
+    'recall starts enabled and injects the stored row',
+  );
+  await settingsRpc('settings_save', { patch: { recall: false } });
+  assert(settingsRecall({ agent: { session: settingsSession } }) === '', 'settings_save recall:false empties the injected block at once');
+  await settingsRpc('settings_save', { patch: { recall: true } });
+  assert(
+    settingsRecall({ agent: { session: settingsSession } }).includes(`#${savedForRecall.items[0].id}`),
+    'settings_save recall:true restores the injected block at once',
+  );
+
+  const normalBackfill = await settingsTools.get('mem_backfill').execute({ project: 'cmode-normal' }, {});
+  assert(
+    normalBackfill.imported === 1 && normalBackfill.scanned === 1,
+    'mem_backfill imports a read-only turn while captureMode is normal',
+  );
+  const chillSaved = await settingsRpc('settings_save', { patch: { captureMode: 'chill' } });
+  assert(
+    chillSaved.result.value.settings.captureMode === 'chill' &&
+      JSON.parse(readFileSync(join(settingsHome, 'dsh-mem', 'settings.json'), 'utf8')).captureMode === 'chill',
+    'settings_save captureMode:chill is persisted',
+  );
+  const chillBackfill = await settingsTools.get('mem_backfill').execute({ project: 'cmode-chill' }, {});
+  assert(
+    chillBackfill.imported === 0 && chillBackfill.skipped === 1,
+    'mem_backfill honours captureMode:chill switched after the plugin loaded',
+  );
+
+  assert((await settingsRpc('runtime_status', {})).result.value.mode === 'off', 'runtime_status starts off');
+  for (const mode of ['embedded', 'http', 'off']) {
+    const saved = await settingsRpc('settings_save', { patch: { chromaMode: mode } });
+    const status = await settingsRpc('runtime_status', {});
+    assert(
+      saved.result.ok === true && saved.result.value.settings.chromaMode === mode && status.result.value.mode === mode,
+      `settings_save chromaMode:${mode} switches runtime_status.mode immediately`,
+    );
+  }
+} finally {
+  for (const dispose of settingsDisposers.reverse()) {
+    try {
+      dispose();
+    } catch {}
+  }
+  if (previousSettingsHome === undefined) delete process.env.DSH_HOME;
+  else process.env.DSH_HOME = previousSettingsHome;
+  setRedactEnabled(true);
+}
+
+// --- semanticIds merge into recall with project/session/recency fences and the 1200-char cap ---
+const semrankStore = openMemoryStore({ dir: join(home, 'semantic-recall') });
+try {
+  const now = Date.now();
+  const day = 86_400_000;
+  const semanticTarget = semrankStore.insert(
+    obs({ project: 'semrank', sessionId: 's-other', kind: 'change', source: 'auto', title: '语义命中的低权重改动', createdAt: now - 1000 }),
+  );
+  for (let index = 1; index <= 3; index += 1) {
+    semrankStore.insert(
+      obs({
+        project: 'semrank',
+        sessionId: 's-other',
+        kind: 'decision',
+        source: 'agent',
+        title: `高价值决策 ${index}`,
+        text: '正文'.repeat(20),
+        createdAt: now - index * day,
+      }),
+    );
+  }
+  const foreignId = semrankStore.insert(
+    obs({ project: 'semrank-other', sessionId: 's-other', kind: 'decision', source: 'agent', title: '跨项目命中', createdAt: now - 1000 }),
+  );
+  const currentSessionId = semrankStore.insert(
+    obs({ project: 'semrank', sessionId: 's-current', kind: 'decision', source: 'agent', title: '当前会话命中', createdAt: now - 1000 }),
+  );
+  const outOfWindowId = semrankStore.insert(
+    obs({ project: 'semrank', sessionId: 's-other', kind: 'decision', source: 'agent', title: '窗口外命中', createdAt: now - 30 * day }),
+  );
+  const block = recallBlockFor(semrankStore, {
+    project: 'semrank',
+    excludeSessionId: 's-current',
+    limit: 1,
+    recencyDays: 10,
+    semanticIds: [foreignId, currentSessionId, outOfWindowId, semanticTarget],
+  });
+  assert(
+    block.length <= 1200 && block.includes(`#${semanticTarget}`),
+    'a semanticId enters recall first while the block stays within 1200 characters',
+  );
+  assert(
+    !block.includes(`#${foreignId}`) && !block.includes(`#${currentSessionId}`) && !block.includes(`#${outOfWindowId}`),
+    'semanticIds outside the project, the current session or the recency window are filtered',
+  );
+} finally {
+  semrankStore.close();
+}
+
+// --- semanticInject: a user prompt prefetches hits that the next recall assembly injects ---
+const semanticHome = join(home, 'semantic-inject');
+const previousSemanticHome = process.env.DSH_HOME;
+process.env.DSH_HOME = semanticHome;
+const semanticRoutes = [];
+const semanticTools = new Map();
+const semanticDisposers = [];
+let semanticRecall = null;
+let semanticOnEvent = null;
+let semanticTargetId = 0;
+const semanticBridge = makeBridge((message) =>
+  message.op === 'query'
+    ? { id: message.id, ok: true, ids: [String(semanticTargetId)], distances: [0.1] }
+    : { id: message.id, ok: true },
+);
+try {
+  const pythonFile = join(semanticHome, 'python3');
+  mkdirSync(semanticHome, { recursive: true });
+  writeFileSync(pythonFile, '#!/bin/sh\n');
+  apply(
+    {
+      get(name) {
+        return name === 'subprocess' ? semanticBridge.channel : undefined;
+      },
+      on(name, handler) {
+        if (name === 'session/event') semanticOnEvent = handler;
+      },
+      effect(fn) {
+        const dispose = fn();
+        if (typeof dispose === 'function') semanticDisposers.push(dispose);
+      },
+      logger: { warn() {} },
+      tools: { register(definition) { semanticTools.set(definition.name, definition); } },
+      skills: { register() {} },
+      systemPrompt: { section() {}, context(entry) { semanticRecall = entry.text; } },
+      webServer: { register(route) { semanticRoutes.push(route); } },
+      connection: { requestRejection: () => undefined },
+      sessionQuery: { listSessions: async () => [], observeSession: async () => ({ events: [] }) },
+    },
+    { semanticInject: true, chromaMode: 'embedded', pythonPath: pythonFile },
+  );
+  assert(
+    (await makeRpc(semanticRoutes[0].handler)('runtime_status', {})).result.value.mode === 'embedded',
+    'semanticInject with pythonPath wires an embedded runtime that is ready without a download',
+  );
+  const semanticSaved = await semanticTools.get('mem_save').execute(
+    { text: '语义命中：共享缓存策略', project: 'semproj' },
+    { agent: { session: { id: 's-store', header: { cwd: 'C:\\work\\semproj' } } } },
+  );
+  semanticTargetId = semanticSaved.items[0].id;
+  semanticOnEvent(
+    { id: 's-sem', header: { cwd: 'C:\\work\\semproj' } },
+    { type: 'user/message', seq: 1, time: Date.now(), data: { content: [{ type: 'text', text: '缓存策略怎么定' }] } },
+  );
+  assert(
+    await waitFor(() => semanticBridge.requests.some((request) => request.op === 'query')),
+    'a user prompt prefetches semantic hits when semanticInject is on',
+  );
+  const prefetchRequest = semanticBridge.requests.find((request) => request.op === 'query');
+  assert(
+    prefetchRequest.text === '缓存策略怎么定' && prefetchRequest.where?.project === 'semproj',
+    'the prefetch queries this project with the prompt text',
+  );
+  assert(
+    await waitFor(() =>
+      semanticRecall({ agent: { session: { id: 's-sem', header: { cwd: 'C:\\work\\semproj' } } } }).includes(`#${semanticTargetId}`),
+    ),
+    'the next recall assembly injects the prefetched semantic hit',
+  );
+} finally {
+  for (const dispose of semanticDisposers.reverse()) {
+    try {
+      dispose();
+    } catch {}
+  }
+  if (previousSemanticHome === undefined) delete process.env.DSH_HOME;
+  else process.env.DSH_HOME = previousSemanticHome;
+}
+
 assert(
   !/^(?:export|import)\b/m.test(viewBundle) &&
     viewBundle.includes('runtime_status') &&
     viewBundle.includes('runtime_prepare') &&
-    viewBundle.includes('启用语义'),
-  'client bundle stays a classic script and carries the embedded runtime controls',
+    viewBundle.includes('启用语义') &&
+    viewBundle.includes('settings_get') &&
+    viewBundle.includes('settings_save') &&
+    viewBundle.includes('backfill') &&
+    viewBundle.includes('openView') &&
+    viewBundle.includes('facts') &&
+    viewBundle.includes('reads'),
+  'client bundle stays a classic script and carries the embedded runtime, settings and drawer controls',
 );
 
 // The plugin's own effect owns the store handle; releasing it lets Windows delete the temp dir.
